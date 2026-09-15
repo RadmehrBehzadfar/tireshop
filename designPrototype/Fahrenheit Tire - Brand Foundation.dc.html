@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="crossorigin" />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800;900&amp;family=Barlow:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; padding: 0; background: #0C0F12; }
+  * { box-sizing: border-box; }
+  h1, h2, h3, h4, p { margin: 0; }
+  a { color: #FF5B04; text-decoration: none; }
+  a:hover { color: #D94A00; }
+</style>
+</helmet>
+
+<div style="background:#0C0F12;color:#E8EDF2;font-family:'Barlow',system-ui,sans-serif;min-height:100vh;padding:0 0 96px">
+
+  <div style="display:flex;align-items:center;gap:14px;padding:14px 40px;border-bottom:1px solid #2A323B;flex-wrap:wrap">
+    <div style="width:10px;height:10px;background:#FF5B04"></div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8A99A8">Fahrenheit Tire — brand foundation</div>
+    <div style="flex:1 1 20px"></div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8A99A8">Part 1 of the kit · v1</div>
+  </div>
+
+  <div style="max-width:1400px;margin:0 auto;padding:0 40px">
+
+    <header style="padding:72px 0 64px;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(240px,1fr);gap:48px;align-items:end">
+      <div>
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.2em;text-transform:uppercase;color:#FF5B04;margin-bottom:22px">Markham, Ontario · established 2007</div>
+        <h1 style="font-family:'Archivo',sans-serif;font-weight:900;font-size:clamp(44px,7vw,92px);line-height:0.88;letter-spacing:-0.035em;text-transform:uppercase;margin:0">Brand<br />foundation</h1>
+        <p style="font-family:'Archivo',sans-serif;font-weight:700;font-size:clamp(18px,2vw,26px);line-height:1.25;letter-spacing:-0.02em;color:#E8EDF2;margin-top:28px;max-width:22ch;text-wrap:pretty">Order online. We install. We store. We swap every season.</p>
+      </div>
+      <div style="border-left:1px solid #2A323B;padding-left:24px;display:flex;flex-direction:column;gap:18px">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:6px">Contains</div>
+          <div style="font-size:15px;line-height:1.55;color:#E8EDF2">Palette, type scale, spacing, edge treatment, button system, hero tire reference, logo system.</div>
+        </div>
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:6px">Status</div>
+          <div style="font-size:15px;line-height:1.55;color:#8A99A8">Foundation locked and in production. Everything downstream matches these values exactly.</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 01 PALETTE -->
+    <section style="padding-top:8px;margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">01</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Colour palette</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">Dark-first. Nine values, no others. Torch Orange is the only saturated colour in the system and is reserved for action, emphasis and the mark — never for decoration or large fills.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:1px;background:#2A323B;border:1px solid #2A323B">
+        <div style="background:#14181D;padding:0;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#0C0F12;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Void</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#0C0F12</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Primary background. Near-black with a blue cast. Every layout starts here.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#14181D;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Panel</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#14181D</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Raised surfaces: cards, price blocks, nav bars, form fields.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#1B2027;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Panel 2</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#1B2027</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Secondary surfaces. Table stripes, inset wells, hovered rows.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#2A323B;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Edge</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#2A323B</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Hairline borders and dividers at 1px. Also the disabled fill.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#FF5B04;border-bottom:1px solid #2A323B;display:flex;align-items:flex-end;padding:12px 14px"><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.16em;color:#0C0F12;font-weight:700">SIGNATURE</span></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Torch Orange</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#FF5B04</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Primary CTAs, active states, the mark, one accent rule per view. Cap at roughly 5% of any layout.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#D94A00;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Torch Dark</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#D94A00</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Hover and pressed states only. Never a resting fill.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#8A99A8;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Steel</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#8A99A8</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Secondary text, labels, captions. Passes 4.5:1 on Void and Panel.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#E8EDF2;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Chrome</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#E8EDF2</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">Primary text on dark. Also the light ground for invoices and print.</div>
+          </div>
+        </div>
+        <div style="background:#14181D;flex:1 1 208px;min-width:0">
+          <div style="height:104px;background:#4ADE80;border-bottom:1px solid #2A323B"></div>
+          <div style="padding:16px 18px 20px">
+            <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:16px;letter-spacing:-0.01em;text-transform:uppercase">Confirm</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#FF5B04;margin-top:4px">#4ADE80</div>
+            <div style="font-size:13.5px;line-height:1.5;color:#8A99A8;margin-top:10px">In-stock, booked, paid. Success states only — never a brand colour.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 TYPE -->
+    <section style="margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">02</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Type scale</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">Archivo for display and headings — heavy grotesque, tracked to −0.03em, set uppercase at headline sizes. Barlow for body. JetBrains Mono for every tire size, load index, part number, price and order reference.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="border:1px solid #2A323B">
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Display XL</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">92 / 88 · w900<br />−0.035em · UPPER</div>
+          </div>
+          <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:clamp(40px,6vw,92px);line-height:0.88;letter-spacing:-0.035em;text-transform:uppercase;overflow:hidden">Winter is<br />not a surprise</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Display L</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">60 / 58 · w900<br />−0.03em · UPPER</div>
+          </div>
+          <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:clamp(32px,4.4vw,60px);line-height:0.96;letter-spacing:-0.03em;text-transform:uppercase">You never carry a tire again</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Heading</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">28 / 32 · w800<br />−0.02em · UPPER</div>
+          </div>
+          <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:28px;line-height:1.14;letter-spacing:-0.02em;text-transform:uppercase">Seasonal storage &amp; changeover</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Subhead</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">20 / 26 · w600<br />−0.01em · Sentence</div>
+          </div>
+          <div style="font-family:'Archivo',sans-serif;font-weight:600;font-size:20px;line-height:1.3;letter-spacing:-0.01em">Mounted, balanced and torqued to spec, usually inside the hour</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Body</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">16 / 26 · w400<br />Barlow · 68ch max</div>
+          </div>
+          <div style="font-size:16px;line-height:1.62;max-width:68ch;text-wrap:pretty">Drop your car off, we swap the set and your summers go back on our racks. Bar-coded, humidity-controlled, insured. When the weather turns, you book a slot and we do it again — no lifting, no trunk full of rubber, no October scramble.</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Small</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">14 / 21 · w500<br />Legal, captions</div>
+          </div>
+          <div style="font-size:14px;line-height:1.5;color:#8A99A8;max-width:70ch">Storage priced per set per season. Changeover included on stored sets. Prices exclude HST and applicable tire levies.</div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;border-bottom:1px solid #2A323B;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Mono — spec</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">16 / 22 · w500<br />+0.01em</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:0.01em;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:7px 12px">225/65R17 102H</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:0.01em;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:7px 12px">245/40R19 98V XL</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:0.01em;color:#4ADE80;border:1px solid #2A323B;background:#14181D;padding:7px 12px">4 IN STOCK</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:0.01em;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:7px 12px">$189.00 EA</span>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:24px;padding:26px 24px;align-items:center">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">Mono — label</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A99A8;line-height:1.7;margin-top:5px">11 / 14 · w500<br />+0.18em · UPPER</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:22px;align-items:center">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Vehicle fitment</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Storage bay 04</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#FF5B04">Booked</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 SPACING -->
+    <section style="margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">03</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Spacing &amp; grid</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">4px base unit. Nothing sits on a half step. Component padding uses 12–24; section rhythm uses 48–96.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1px;background:#2A323B;border:1px solid #2A323B">
+        <div style="background:#0C0F12;padding:24px">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Scale</div>
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-1</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">4px</span><span style="height:8px;width:4px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-2</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">8px</span><span style="height:8px;width:8px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-3</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">12px</span><span style="height:8px;width:12px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-4</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">16px</span><span style="height:8px;width:16px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-5</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">24px</span><span style="height:8px;width:24px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-6</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">32px</span><span style="height:8px;width:32px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-7</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">48px</span><span style="height:8px;width:48px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-8</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">64px</span><span style="height:8px;width:64px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-9</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">96px</span><span style="height:8px;width:96px;background:#FF5B04"></span></div>
+            <div style="display:grid;grid-template-columns:44px 52px minmax(0,1fr);gap:12px;align-items:center"><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8">s-10</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#E8EDF2">128px</span><span style="height:8px;width:128px;background:#FF5B04"></span></div>
+          </div>
+        </div>
+        <div style="background:#0C0F12;padding:24px">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Applied</div>
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px;border-bottom:1px solid #2A323B;padding-bottom:10px"><span>Inside a button, left/right</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-5</span></div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px;border-bottom:1px solid #2A323B;padding-bottom:10px"><span>Inside a card</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-5 / s-6</span></div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px;border-bottom:1px solid #2A323B;padding-bottom:10px"><span>Between cards in a grid</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-4</span></div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px;border-bottom:1px solid #2A323B;padding-bottom:10px"><span>Label to the value it names</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-2</span></div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px;border-bottom:1px solid #2A323B;padding-bottom:10px"><span>Section to section, screen</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-9</span></div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2;display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:12px"><span>Page gutter, desktop / mobile</span><span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#8A99A8;text-align:right">s-7 / s-4</span></div>
+          </div>
+          <div style="margin-top:26px;border-top:1px solid #2A323B;padding-top:18px">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:10px">Grid</div>
+            <div style="font-size:14.5px;line-height:1.6;color:#E8EDF2">12 columns, 24px gutters, 1400px maximum measure. Ads and social assets keep the same 4px unit and drop to a 6-column split.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 EDGE -->
+    <section style="margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">04</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Edge &amp; surface</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">One chamfer, two corners, always the same two: top-right and bottom-left. It reads as a machined part rather than a rounded web box. Radii are never used.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:1px;background:#2A323B;border:1px solid #2A323B">
+        <div style="background:#0C0F12;padding:26px 24px;flex:1 1 300px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Chamfer 8 — controls</div>
+          <div style="height:88px;background:#1B2027;border:0;clip-path:polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px))"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;margin-top:14px;line-height:1.6">Buttons, chips, inputs,<br />badges. 8px cut.</div>
+        </div>
+        <div style="background:#0C0F12;padding:26px 24px;flex:1 1 300px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Chamfer 14 — cards</div>
+          <div style="height:88px;background:#1B2027;clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px))"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;margin-top:14px;line-height:1.6">Product cards, panels,<br />modals. 14px cut.</div>
+        </div>
+        <div style="background:#0C0F12;padding:26px 24px;flex:1 1 300px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Hairline on dark</div>
+          <div style="height:88px;background:#14181D;border:1px solid #2A323B;display:flex;flex-direction:column;justify-content:space-between;padding:10px 12px">
+            <div style="height:1px;background:#2A323B"></div>
+            <div style="height:1px;background:#8A99A8;opacity:0.45"></div>
+            <div style="height:2px;background:#FF5B04;width:46px"></div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;margin-top:14px;line-height:1.6">1px Edge · 1px Steel 45%<br />2px Torch, ≤ 64px long</div>
+        </div>
+        <div style="background:#0C0F12;padding:26px 24px;flex:1 1 300px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;margin-bottom:18px">Surface stack</div>
+          <div style="height:88px;background:#0C0F12;border:1px solid #2A323B;padding:8px">
+            <div style="height:100%;background:#14181D;padding:8px"><div style="height:100%;background:#1B2027"></div></div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;margin-top:14px;line-height:1.6">Void → Panel → Panel 2.<br />No shadows, no glows.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 BUTTONS -->
+    <section style="margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">05</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Button system</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">48px tall, Archivo 800 at 14px, tracked +0.06em, uppercase. One primary per view. The chamfer is cut on the top-right and bottom-left only.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="border:1px solid #2A323B;padding:28px 24px">
+        <div style="display:grid;grid-template-columns:112px repeat(3,minmax(160px,1fr));gap:20px 24px;align-items:center">
+          <div></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Default</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Hover / pressed</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Disabled</div>
+
+          <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#E8EDF2">Primary</div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 24px;background:#FF5B04;color:#0C0F12;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;cursor:pointer;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))" style-hover="background:#D94A00">Book a swap</div></div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 24px;background:#D94A00;color:#0C0F12;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Book a swap</div></div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 24px;background:#2A323B;color:#8A99A8;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Book a swap</div></div>
+
+          <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#E8EDF2">Secondary</div>
+          <div><div style="display:inline-block;background:#2A323B;padding:1px;cursor:pointer;clip-path:polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))" style-hover="background:#8A99A8"><div style="display:flex;align-items:center;justify-content:center;height:46px;padding:0 23px;background:#0C0F12;color:#E8EDF2;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Find my size</div></div></div>
+          <div><div style="display:inline-block;background:#8A99A8;padding:1px;clip-path:polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))"><div style="display:flex;align-items:center;justify-content:center;height:46px;padding:0 23px;background:#14181D;color:#E8EDF2;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Find my size</div></div></div>
+          <div><div style="display:inline-block;background:#1B2027;padding:1px;clip-path:polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px))"><div style="display:flex;align-items:center;justify-content:center;height:46px;padding:0 23px;background:#0C0F12;color:#5A6570;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Find my size</div></div></div>
+
+          <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#E8EDF2">Ghost</div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 16px;background:transparent;color:#8A99A8;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;cursor:pointer;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))" style-hover="background:#14181D;color:#E8EDF2">Storage plans</div></div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 16px;background:#14181D;color:#E8EDF2;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">Storage plans</div></div>
+          <div><div style="display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 16px;background:transparent;color:#3A434C;font-family:'Archivo',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap">Storage plans</div></div>
+        </div>
+
+        <div style="margin-top:30px;border-top:1px solid #2A323B;padding-top:20px;display:flex;gap:32px;flex-wrap:wrap">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">Height 48 · icon slot 20px · gap s-3<br />Small variant: height 38, font 12, chamfer 7</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">Focus ring: 2px Torch, 2px offset, no glow<br />Loading: label holds, 3-dot mono ellipsis</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 HERO TIRE -->
+    <section style="margin-bottom:80px">
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">06</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Hero tire reference</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">Built as a real 3D object with modelled tread blocks, chamfered block edges, cut sipes and moulded sidewall relief — not an illustration. Every other tire in the kit is this object, on this set, at this angle.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:1px;background:#2A323B;border:1px solid #2A323B">
+        <div style="flex:1 1 460px;min-width:0;background:#0C0F12;position:relative">
+          <sc-if value="{{ heroInteractive }}" hint-placeholder-val="{{ true }}">
+            <iframe src="{{ heroSrc }}" title="Fahrenheit hero tire render" style="width:100%;height:520px;border:0;display:block;background:#0C0F12"></iframe>
+          </sc-if>
+          <div style="position:absolute;left:20px;top:20px;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;pointer-events:none">{{ patternLabel }}</div>
+          <div style="position:absolute;left:20px;bottom:20px;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8;pointer-events:none">Drag to orbit · live geometry</div>
+        </div>
+        <div style="flex:1 1 260px;min-width:0;background:#0C0F12;padding:26px 24px;display:flex;flex-direction:column;gap:22px">
+          <div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#FF5B04;margin-bottom:10px">Locked camera</div>
+            <div style="font-size:14.5px;line-height:1.62;color:#E8EDF2">Three-quarter view, 45° off the wheel axis, tilted down 12°, 34mm-equivalent long lens. Outboard face and tread shoulder both readable in one frame.</div>
+          </div>
+          <div style="border-top:1px solid #2A323B;padding-top:18px">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#FF5B04;margin-bottom:10px">Locked light</div>
+            <div style="font-size:14.5px;line-height:1.62;color:#E8EDF2">Warm key from upper-left. Cool rim from behind-right to cut the tire off the Void. Soft contact shadow under the patch. Same rig on every asset in the kit.</div>
+          </div>
+          <div style="border-top:1px solid #2A323B;padding-top:18px">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#FF5B04;margin-bottom:10px">Material notes</div>
+            <div style="font-size:14.5px;line-height:1.62;color:#E8EDF2">Rubber reads dark grey-brown, never pure black, matte with a specular sheen on the sidewall shoulder only. Sipes are cut lines with depth. Rim is machined aluminium with hex lugs and dust in the recesses.</div>
+          </div>
+          <div style="border-top:1px solid #2A323B;padding-top:18px;display:flex;flex-wrap:wrap;gap:8px">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:6px 10px">225/65R17 102H</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:6px 10px">17 × 7.5J</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#E8EDF2;border:1px solid #2A323B;background:#14181D;padding:6px 10px">9.5mm tread</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07 LOGO -->
+    <section>
+      <div style="border-top:1px solid #2A323B;padding-top:16px;display:grid;grid-template-columns:52px minmax(0,1fr);gap:18px;margin-bottom:26px">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.08em;color:#FF5B04;padding-top:7px">07</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px">
+          <h2 style="font-family:'Archivo',sans-serif;font-weight:800;font-size:30px;letter-spacing:-0.03em;text-transform:uppercase;line-height:1">Logo system</h2>
+          <sc-if value="{{ showSpecs }}" hint-placeholder-val="{{ true }}"><p style="font-size:15px;line-height:1.55;color:#8A99A8;max-width:64ch">The mark is a chamfered plate with an F cut into it and one orange terminal — a machined part, not a tire. The degree mark carries the name. Clear space on all sides equals the height of the F's stem.</p></sc-if>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:1px;background:#2A323B;border:1px solid #2A323B">
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:28px;justify-content:space-between;flex:1 1 460px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Primary lockup</div>
+          <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+            <svg width="60" height="60" viewBox="0 0 96 96" aria-label="Fahrenheit Tire mark" role="img">
+              <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="4.5" />
+              <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+              <rect x="30" y="24" width="27" height="12" fill="#E8EDF2" />
+              <rect x="57" y="24" width="9" height="12" fill="#FF5B04" />
+              <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+            </svg>
+            <div style="display:flex;flex-direction:column;gap:7px">
+              <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:33px;line-height:0.86;letter-spacing:-0.035em;text-transform:uppercase;color:#E8EDF2;white-space:nowrap">Fahrenheit<span style="color:#FF5B04">°</span></div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:500;letter-spacing:0.42em;text-transform:uppercase;color:#8A99A8">Tire</div>
+            </div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">Default for site header, shop signage,<br />vehicle livery, invoices.</div>
+        </div>
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:28px;justify-content:space-between;flex:1 1 320px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Horizontal</div>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <svg width="44" height="44" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="5.5" />
+              <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+              <rect x="30" y="24" width="27" height="12" fill="#E8EDF2" />
+              <rect x="57" y="24" width="9" height="12" fill="#FF5B04" />
+              <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+            </svg>
+            <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:26px;line-height:1;letter-spacing:-0.035em;text-transform:uppercase;color:#E8EDF2">Fahrenheit<span style="color:#FF5B04">°</span> Tire</div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">Narrow spaces: email header, banner ads,<br />receipt footer, storage tag.</div>
+        </div>
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:28px;justify-content:space-between;flex:1 1 320px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Stacked</div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center">
+            <svg width="72" height="72" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="4.5" />
+              <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+              <rect x="30" y="24" width="27" height="12" fill="#E8EDF2" />
+              <rect x="57" y="24" width="9" height="12" fill="#FF5B04" />
+              <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+            </svg>
+            <div>
+              <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:28px;line-height:0.9;letter-spacing:-0.035em;text-transform:uppercase;color:#E8EDF2">Fahrenheit<span style="color:#FF5B04">°</span></div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:500;letter-spacing:0.44em;text-transform:uppercase;color:#8A99A8;margin-top:8px">Tire</div>
+            </div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">Square formats: social post, shop window,<br />workwear back, sponsor board.</div>
+        </div>
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:28px;justify-content:space-between;flex:1 1 320px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Icon only — favicon, app, avatar</div>
+          <div style="display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap">
+            <svg width="64" height="64" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="5" />
+              <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+              <rect x="30" y="24" width="27" height="12" fill="#E8EDF2" />
+              <rect x="57" y="24" width="9" height="12" fill="#FF5B04" />
+              <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+            </svg>
+            <svg width="40" height="40" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="7" />
+              <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+              <rect x="30" y="24" width="27" height="12" fill="#E8EDF2" />
+              <rect x="57" y="24" width="9" height="12" fill="#FF5B04" />
+              <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+            </svg>
+            <svg width="24" height="24" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M14 4 H82 L92 14 V82 L82 92 H14 L4 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="10" />
+              <rect x="32" y="26" width="15" height="44" fill="#E8EDF2" />
+              <rect x="32" y="26" width="25" height="14" fill="#E8EDF2" />
+              <rect x="57" y="26" width="11" height="14" fill="#FF5B04" />
+              <rect x="32" y="46" width="24" height="13" fill="#E8EDF2" />
+            </svg>
+            <div style="width:52px;height:52px;background:#FF5B04;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px))">
+              <svg width="30" height="30" viewBox="0 0 96 96" aria-hidden="true">
+                <rect x="26" y="20" width="17" height="56" fill="#0C0F12" />
+                <rect x="26" y="20" width="46" height="14" fill="#0C0F12" />
+                <rect x="26" y="42" width="34" height="13" fill="#0C0F12" />
+              </svg>
+            </div>
+            <div style="width:52px;height:52px;background:#14181D;border:1px solid #2A323B;border-radius:50%;display:flex;align-items:center;justify-content:center">
+              <svg width="28" height="28" viewBox="0 0 96 96" aria-hidden="true">
+                <rect x="26" y="20" width="17" height="56" fill="#E8EDF2" />
+                <rect x="26" y="20" width="35" height="14" fill="#E8EDF2" />
+                <rect x="61" y="20" width="11" height="14" fill="#FF5B04" />
+                <rect x="26" y="42" width="34" height="13" fill="#E8EDF2" />
+              </svg>
+            </div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">64 · 40 · 24 · app tile · social avatar.<br />Below 24px the plate thickens and the F loses its orange terminal.</div>
+        </div>
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:28px;justify-content:space-between;flex:1 1 320px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Single colour — embroidery &amp; vinyl</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap">
+            <div style="flex:1 1 130px;background:#0C0F12;border:1px solid #2A323B;padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px">
+              <svg width="46" height="46" viewBox="0 0 96 96" aria-hidden="true">
+                <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#E8EDF2" stroke-width="6" />
+                <rect x="30" y="24" width="13" height="48" fill="#E8EDF2" />
+                <rect x="30" y="24" width="36" height="12" fill="#E8EDF2" />
+                <rect x="30" y="43" width="26" height="11" fill="#E8EDF2" />
+              </svg>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;color:#8A99A8;text-transform:uppercase">Chrome on Void</div>
+            </div>
+            <div style="flex:1 1 130px;background:#E8EDF2;padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px">
+              <svg width="46" height="46" viewBox="0 0 96 96" aria-hidden="true">
+                <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#0C0F12" stroke-width="6" />
+                <rect x="30" y="24" width="13" height="48" fill="#0C0F12" />
+                <rect x="30" y="24" width="36" height="12" fill="#0C0F12" />
+                <rect x="30" y="43" width="26" height="11" fill="#0C0F12" />
+              </svg>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;color:#0C0F12;text-transform:uppercase">Void on Chrome</div>
+            </div>
+            <div style="flex:1 1 130px;background:#0C0F12;border:1px solid #2A323B;padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px">
+              <svg width="46" height="46" viewBox="0 0 96 96" aria-hidden="true">
+                <path d="M14 3 H82 L93 14 V82 L82 93 H14 L3 82 V14 Z" fill="none" stroke="#FF5B04" stroke-width="6" />
+                <rect x="30" y="24" width="13" height="48" fill="#FF5B04" />
+                <rect x="30" y="24" width="36" height="12" fill="#FF5B04" />
+                <rect x="30" y="43" width="26" height="11" fill="#FF5B04" />
+              </svg>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.12em;color:#8A99A8;text-transform:uppercase">Torch, one colour</div>
+            </div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A99A8;line-height:1.7">No orange terminal, thicker plate stroke,<br />minimum 18mm wide stitched.</div>
+        </div>
+
+        <div style="background:#0C0F12;padding:32px 28px;display:flex;flex-direction:column;gap:20px;flex:1 1 320px;min-width:0">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#8A99A8">Rules</div>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;align-items:start"><span style="width:8px;height:8px;background:#FF5B04;margin-top:7px"></span><span style="font-size:14.5px;line-height:1.55;color:#E8EDF2">Clear space equals the F stem height on every side.</span></div>
+            <div style="display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;align-items:start"><span style="width:8px;height:8px;background:#FF5B04;margin-top:7px"></span><span style="font-size:14.5px;line-height:1.55;color:#E8EDF2">Never on a photograph without a Void panel behind it.</span></div>
+            <div style="display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;align-items:start"><span style="width:8px;height:8px;background:#FF5B04;margin-top:7px"></span><span style="font-size:14.5px;line-height:1.55;color:#E8EDF2">Never stretched, outlined, rotated or given a shadow.</span></div>
+            <div style="display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;align-items:start"><span style="width:8px;height:8px;background:#FF5B04;margin-top:7px"></span><span style="font-size:14.5px;line-height:1.55;color:#E8EDF2">The degree mark is part of the wordmark. It is never dropped, and it is always Torch.</span></div>
+            <div style="display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;align-items:start"><span style="width:8px;height:8px;background:#FF5B04;margin-top:7px"></span><span style="font-size:14.5px;line-height:1.55;color:#E8EDF2">Minimum sizes: 120px wide horizontal, 24px icon on screen, 12mm icon in print.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{
+  &quot;treadPattern&quot;: {
+    &quot;editor&quot;: &quot;enum&quot;,
+    &quot;options&quot;: [&quot;winter&quot;, &quot;touring&quot;, &quot;allterrain&quot;],
+    &quot;default&quot;: &quot;winter&quot;,
+    &quot;tsType&quot;: &quot;string&quot;,
+    &quot;section&quot;: &quot;Hero render&quot;
+  },
+  &quot;heroInteractive&quot;: {
+    &quot;editor&quot;: &quot;boolean&quot;,
+    &quot;default&quot;: true,
+    &quot;tsType&quot;: &quot;boolean&quot;,
+    &quot;section&quot;: &quot;Hero render&quot;
+  },
+  &quot;showSpecs&quot;: {
+    &quot;editor&quot;: &quot;boolean&quot;,
+    &quot;default&quot;: true,
+    &quot;tsType&quot;: &quot;boolean&quot;,
+    &quot;section&quot;: &quot;Board&quot;
+  }
+}">
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props.treadPattern ?? 'winter';
+    const labels = {
+      winter: 'Winter · Torch W-1',
+      touring: 'All-season touring · Torch A-3',
+      allterrain: 'All-terrain · Torch X-2',
+    };
+    return {
+      heroSrc: `hero-tire.html?embed=1&p=${p}`,
+      heroInteractive: this.props.heroInteractive ?? true,
+      showSpecs: this.props.showSpecs ?? true,
+      patternLabel: labels[p] || labels.winter,
+    };
+  }
+}
+
+</script>
+</body>
+</html>

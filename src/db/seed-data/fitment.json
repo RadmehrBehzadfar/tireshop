@@ -1,0 +1,1240 @@
+[
+  {
+    "year": 2013,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 195,
+        "aspect": 65,
+        "rim": 15,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2015,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 195,
+        "aspect": 65,
+        "rim": 15,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 50,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "Si",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 40,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 50,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2025,
+    "make": "Honda",
+    "model": "Civic",
+    "trim": "Sport",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 40,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2017,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "EX-L",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "Sport Touring",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2026,
+    "make": "Honda",
+    "model": "CR-V",
+    "trim": "EX-L",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Honda",
+    "model": "Odyssey",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Honda",
+    "model": "Odyssey",
+    "trim": "Touring",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2015,
+    "make": "Toyota",
+    "model": "Corolla",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Toyota",
+    "model": "Corolla",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2020,
+    "make": "Toyota",
+    "model": "Corolla",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Toyota",
+    "model": "Corolla",
+    "trim": "SE",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 40,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Toyota",
+    "model": "Corolla",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2012,
+    "make": "Toyota",
+    "model": "Camry",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 65,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Toyota",
+    "model": "Camry",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 65,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Toyota",
+    "model": "Camry",
+    "trim": "SE",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 45,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2012,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "Base",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "XLE",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "Limited",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "TRD Off-Road",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2025,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "XLE",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2026,
+    "make": "Toyota",
+    "model": "RAV4",
+    "trim": "Limited",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2020,
+    "make": "Toyota",
+    "model": "Highlander",
+    "trim": "LE",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Toyota",
+    "model": "Highlander",
+    "trim": "Limited",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Mazda",
+    "model": "Mazda3",
+    "trim": "GX",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 60,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "Mazda",
+    "model": "Mazda3",
+    "trim": "GT",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 45,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Mazda",
+    "model": "CX-5",
+    "trim": "GX",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Mazda",
+    "model": "CX-5",
+    "trim": "GT",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Mazda",
+    "model": "CX-5",
+    "trim": "GS",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Hyundai",
+    "model": "Elantra",
+    "trim": "Preferred",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Hyundai",
+    "model": "Elantra",
+    "trim": "Preferred",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Hyundai",
+    "model": "Elantra",
+    "trim": "Ultimate",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 45,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Hyundai",
+    "model": "Tucson",
+    "trim": "Preferred",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Hyundai",
+    "model": "Tucson",
+    "trim": "Preferred",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Hyundai",
+    "model": "Tucson",
+    "trim": "Ultimate",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Hyundai",
+    "model": "Kona",
+    "trim": "Preferred",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 55,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2017,
+    "make": "Nissan",
+    "model": "Rogue",
+    "trim": "S",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Nissan",
+    "model": "Rogue",
+    "trim": "SV",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Nissan",
+    "model": "Rogue",
+    "trim": "Platinum",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Nissan",
+    "model": "Sentra",
+    "trim": "SV",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Ford",
+    "model": "F-150",
+    "trim": "XLT",
+    "sizes": [
+      {
+        "width": 265,
+        "aspect": 70,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Ford",
+    "model": "F-150",
+    "trim": "XLT",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 65,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Ford",
+    "model": "F-150",
+    "trim": "Lariat",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 60,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Ford",
+    "model": "F-150",
+    "trim": "XLT",
+    "sizes": [
+      {
+        "width": 265,
+        "aspect": 70,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2017,
+    "make": "Ford",
+    "model": "Escape",
+    "trim": "SE",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2020,
+    "make": "Ford",
+    "model": "Escape",
+    "trim": "Titanium",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 55,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Ford",
+    "model": "Escape",
+    "trim": "SE",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2020,
+    "make": "Ram",
+    "model": "1500",
+    "trim": "Big Horn",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 65,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Ram",
+    "model": "1500",
+    "trim": "Laramie",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 55,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2025,
+    "make": "Ram",
+    "model": "1500",
+    "trim": "Big Horn",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 65,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Chevrolet",
+    "model": "Silverado 1500",
+    "trim": "Work Truck",
+    "sizes": [
+      {
+        "width": 255,
+        "aspect": 70,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Chevrolet",
+    "model": "Silverado 1500",
+    "trim": "LT",
+    "sizes": [
+      {
+        "width": 275,
+        "aspect": 60,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Subaru",
+    "model": "Outback",
+    "trim": "2.5i",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "Subaru",
+    "model": "Outback",
+    "trim": "Touring",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Subaru",
+    "model": "Outback",
+    "trim": "Touring",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Subaru",
+    "model": "Forester",
+    "trim": "Convenience",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 60,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Subaru",
+    "model": "Forester",
+    "trim": "Limited",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 55,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2014,
+    "make": "Volkswagen",
+    "model": "Jetta",
+    "trim": "Trendline",
+    "sizes": [
+      {
+        "width": 195,
+        "aspect": 65,
+        "rim": 15,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "Volkswagen",
+    "model": "Jetta",
+    "trim": "Comfortline",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Volkswagen",
+    "model": "Jetta",
+    "trim": "Comfortline",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 60,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Volkswagen",
+    "model": "Tiguan",
+    "trim": "Comfortline",
+    "sizes": [
+      {
+        "width": 215,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Volkswagen",
+    "model": "Tiguan",
+    "trim": "Highline R-Line",
+    "sizes": [
+      {
+        "width": 255,
+        "aspect": 45,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2016,
+    "make": "BMW",
+    "model": "3 Series",
+    "trim": "328i xDrive",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 50,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "BMW",
+    "model": "3 Series",
+    "trim": "330i xDrive",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 45,
+        "rim": 18,
+        "position": "front"
+      },
+      {
+        "width": 255,
+        "aspect": 40,
+        "rim": 18,
+        "position": "rear"
+      }
+    ]
+  },
+  {
+    "year": 2021,
+    "make": "Tesla",
+    "model": "Model 3",
+    "trim": "Long Range",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 45,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Tesla",
+    "model": "Model 3",
+    "trim": "Long Range",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 45,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Tesla",
+    "model": "Model Y",
+    "trim": "Long Range",
+    "sizes": [
+      {
+        "width": 255,
+        "aspect": 45,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2024,
+    "make": "Tesla",
+    "model": "Model Y",
+    "trim": "Long Range",
+    "sizes": [
+      {
+        "width": 255,
+        "aspect": 45,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2019,
+    "make": "Kia",
+    "model": "Forte",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 205,
+        "aspect": 55,
+        "rim": 16,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Kia",
+    "model": "Forte",
+    "trim": "GT",
+    "sizes": [
+      {
+        "width": 225,
+        "aspect": 40,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2020,
+    "make": "Kia",
+    "model": "Sportage",
+    "trim": "LX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Kia",
+    "model": "Sportage",
+    "trim": "EX",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 17,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Kia",
+    "model": "Sportage",
+    "trim": "X-Line",
+    "sizes": [
+      {
+        "width": 245,
+        "aspect": 45,
+        "rim": 19,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2018,
+    "make": "Jeep",
+    "model": "Grand Cherokee",
+    "trim": "Laredo",
+    "sizes": [
+      {
+        "width": 265,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Jeep",
+    "model": "Grand Cherokee",
+    "trim": "Limited",
+    "sizes": [
+      {
+        "width": 265,
+        "aspect": 60,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2023,
+    "make": "Jeep",
+    "model": "Grand Cherokee",
+    "trim": "Overland",
+    "sizes": [
+      {
+        "width": 265,
+        "aspect": 50,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2017,
+    "make": "Lexus",
+    "model": "RX 350",
+    "trim": "Base",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 65,
+        "rim": 18,
+        "position": "all"
+      }
+    ]
+  },
+  {
+    "year": 2022,
+    "make": "Lexus",
+    "model": "RX 350",
+    "trim": "F Sport",
+    "sizes": [
+      {
+        "width": 235,
+        "aspect": 55,
+        "rim": 20,
+        "position": "all"
+      }
+    ]
+  }
+]

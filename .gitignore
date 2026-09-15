@@ -39,3 +39,19 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# Local demo database (regenerate with: npm run db:reset)
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# Baked tire assets are generated
+public/tires/
+
+.env.local
+
+# Source photography and captured screenshots. Working material, not code, and
+# 27 MB of PNGs that would be in the history for good. Kept out of the repo and
+# therefore out of the deployment clone.
+media/
+screens/

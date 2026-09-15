@@ -2,24 +2,45 @@
   "name": "tireshop",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:reset": "node scripts/db-reset.mjs",
+    "db:seed": "node scripts/seed.mjs",
+    "bake": "node scripts/bake-tire.mjs",
+    "test": "node --test",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "kaissa:mock": "node scripts/kaissa-mock/server.mjs",
+    "kaissa:mock:selftest": "node scripts/kaissa-mock/selftest.mjs",
+    "kaissa:worker": "node scripts/kaissa-worker.mjs"
   },
   "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "drizzle-orm": "^0.45.2",
     "next": "16.3.4",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "server-only": "^0.0.1",
+    "three": "^0.184.0",
+    "zod": "^4.6.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.185.4",
+    "drizzle-kit": "^0.31.10",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
+    "playwright": "^1.63.0",
+    "sharp": "^0.35.4",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

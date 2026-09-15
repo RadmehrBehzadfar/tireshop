@@ -1,0 +1,126 @@
+/**
+ * The database entry point. Import from "@/db", not from "./client" or
+ * "./schema" directly, so there is one place to change if the driver moves.
+ *
+ *   import { db, schema } from "@/db";
+ *   import { eq } from "drizzle-orm";
+ *
+ *   const tires = await db.select().from(schema.products)
+ *     .where(eq(schema.products.kind, "tire"));
+ */
+
+export { db, sqlite, DATABASE_PATH, isDatabaseReady } from "./client";
+export type { Db } from "./client";
+
+export * as schema from "./schema";
+
+// Table objects and enum constants are also re-exported flat, because most
+// call sites want `products` rather than `schema.products`.
+export {
+  brands,
+  products,
+  fitmentVehicles,
+  fitmentSizes,
+  users,
+  sessions,
+  addresses,
+  vehicles,
+  carts,
+  cartLines,
+  orders,
+  orderLines,
+  orderDiscounts,
+  storageContracts,
+  appointments,
+  promotions,
+  promotionRules,
+  coupons,
+  promotionRedemptions,
+  inventoryMovements,
+  posOutbox,
+  posSyncLog,
+  auditLog,
+  // enums + helpers
+  SYNC_STATES,
+  PRODUCT_KINDS,
+  TIRE_CATEGORIES,
+  SERVICE_KINDS,
+  TREAD_PATTERNS,
+  USER_ROLES,
+  ACCOUNT_TYPES,
+  CART_STATUSES,
+  ORDER_STATUSES,
+  FULFILMENT_MODES,
+  STORAGE_STATUSES,
+  APPOINTMENT_TYPES,
+  APPOINTMENT_STATUSES,
+  PROMOTION_TYPES,
+  PROMOTION_STATUSES,
+  PROMOTION_AUDIENCES,
+  RULE_TYPES,
+  RULE_SCOPES,
+  BENEFIT_KINDS,
+  BENEFIT_APPLY_TO,
+  INVENTORY_REASONS,
+  POS_ENTITIES,
+  POS_OPERATIONS,
+  POS_OUTBOX_STATUSES,
+  parseJsonArray,
+  toJsonArray,
+  sizeCodeOf,
+  fullSizeCode,
+} from "./schema";
+
+export type {
+  SyncState,
+  ProductKind,
+  TireCategory,
+  ServiceKind,
+  TreadPattern,
+  UserRole,
+  AccountType,
+  CartStatus,
+  OrderStatus,
+  FulfilmentMode,
+  StorageStatus,
+  AppointmentType,
+  AppointmentStatus,
+  PromotionType,
+  PromotionStatus,
+  PromotionAudience,
+  RuleType,
+  RuleScope,
+  BenefitKind,
+  BenefitApplyTo,
+  InventoryReason,
+  PosEntity,
+  PosOperation,
+  PosOutboxStatus,
+  Brand,
+  NewBrand,
+  Product,
+  NewProduct,
+  FitmentVehicle,
+  FitmentSize,
+  User,
+  NewUser,
+  Session,
+  Address,
+  Vehicle,
+  Cart,
+  CartLine,
+  Order,
+  NewOrder,
+  OrderLine,
+  OrderDiscount,
+  StorageContract,
+  Appointment,
+  Promotion,
+  PromotionRule,
+  Coupon,
+  PromotionRedemption,
+  InventoryMovement,
+  PosOutboxRow,
+  PosSyncLogRow,
+  AuditLogRow,
+} from "./schema";

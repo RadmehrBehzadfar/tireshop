@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fahrenheit Tire — Hero Tire Render</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.184.0/build/three.module.js",
+    "three/addons/controls/OrbitControls.js": "https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js",
+    "three/addons/exporters/OBJExporter.js": "https://unpkg.com/three@0.184.0/examples/jsm/exporters/OBJExporter.js",
+    "three/addons/exporters/GLTFExporter.js": "https://unpkg.com/three@0.184.0/examples/jsm/exporters/GLTFExporter.js"
+  },
+  "integrity": {
+    "https://unpkg.com/three@0.184.0/build/three.module.js": "sha384-8FCZ1eVO6it4+pbec2aDtnTrwjWXZLJRC+MAGCIPDgsYnUrl/E0A2YlF8ioMKI/J",
+    "https://unpkg.com/three@0.184.0/build/three.core.js": "sha384-dw2ooPewaEIrAgl6oFDBmmBWCE9oW9LxRGcfwZ0hLvEprzo202wXl7vCYHRlSnOT",
+    "https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js": "sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
+    "https://unpkg.com/three@0.184.0/examples/jsm/exporters/OBJExporter.js": "sha384-nbwtoZENJD3Vq+ACK0CuGQdPMuDWHkamC2KJD70EV5nfg6jQjfppKOea07YJN+N3",
+    "https://unpkg.com/three@0.184.0/examples/jsm/exporters/GLTFExporter.js": "sha384-VofkvpG6HERhFCYbsUOHeNXBCqID2nfqkQqnVzE1jc/oPcz+qJ13ADdXH08hE+cQ"
+  }
+}
+</script>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800;900&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; background: #0C0F12; color: #E8EDF2; font-family: "Barlow", system-ui, sans-serif; }
+  a { color: #FF5B04; }
+  a:hover { color: #D94A00; }
+  three-d-stage:not(:defined) { visibility: hidden; }
+  .wrap { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
+  header, footer { padding: 20px 28px; }
+  header { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; border-bottom: 1px solid #2A323B; }
+  .lock { font-family: "Archivo", sans-serif; font-weight: 900; letter-spacing: -0.03em; text-transform: uppercase; font-size: 20px; }
+  .lock i { color: #FF5B04; font-style: normal; }
+  .kicker { font-family: "JetBrains Mono", monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #8A99A8; }
+  three-d-stage { width: 100%; height: 100%; min-height: 330px; }
+  body.embed header, body.embed footer { display: none; }
+  body.embed .wrap { grid-template-rows: 1fr; }
+  footer { border-top: 1px solid #2A323B; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .spec { font-family: "JetBrains Mono", monospace; font-size: 12px; color: #8A99A8; border: 1px solid #2A323B; padding: 6px 10px; }
+  .spec b { color: #E8EDF2; font-weight: 500; }
+  .grow { flex: 1 1 40px; }
+  button.pat {
+    font-family: "JetBrains Mono", monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+    background: #14181D; color: #8A99A8; border: 1px solid #2A323B; padding: 9px 14px; cursor: pointer;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  }
+  button.pat:hover { color: #E8EDF2; border-color: #8A99A8; }
+  button.pat[aria-pressed="true"] { background: #FF5B04; border-color: #FF5B04; color: #0C0F12; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="lock">Fahrenheit<i>°</i> Tire</div>
+    <div class="kicker">Hero render · 225/65R17 · three-quarter reference angle</div>
+    <div class="grow"></div>
+    <div class="kicker" id="status">Building geometry…</div>
+  </header>
+  <div style="position:relative">
+    <three-d-stage name="fahrenheit-tire" background="#0C0F12"></three-d-stage>
+    <img id="mirror" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%">
+  </div>
+  <footer>
+    <span class="spec">SIZE <b id="s-size">225/65R17</b></span>
+    <span class="spec">INDEX <b>102H</b></span>
+    <span class="spec">PROGRAMME <b id="s-prog">TORCH W-1</b></span>
+    <span class="spec">RIM <b>17 × 7.5J</b></span>
+    <span class="grow"></span>
+    <button class="pat" data-p="winter" aria-pressed="true">Winter</button>
+    <button class="pat" data-p="touring" aria-pressed="false">All-season</button>
+    <button class="pat" data-p="allterrain" aria-pressed="false">All-terrain</button>
+    <button class="pat" id="hero">Hero angle</button>
+  </footer>
+</div>
+<script src="three-d-stage.js"></script>
+<script type="module">
+  import { buildTire, studioEnvironment, patternMeta } from './tire-model.js';
+
+  const q = new URLSearchParams(location.search);
+  if (q.has('embed')) document.body.classList.add('embed');
+
+  const stage = document.querySelector('three-d-stage');
+  const status = document.getElementById('status');
+  const { THREE, renderer, scene, camera, controls } = await stage.ready;
+
+  try { await document.fonts.ready; } catch (e) {}
+
+  const env = studioEnvironment(THREE, renderer);
+  scene.environment = null;   // materials carry the env map explicitly
+
+  // The locked hero framing: 40° off the wheel axis, tilted down 10°.
+  const centre = new THREE.Vector3();
+  function heroAngle() {
+    const az = -45 * Math.PI / 180, el = 12 * Math.PI / 180, d = 1.30;
+    camera.fov = 34; camera.updateProjectionMatrix();
+    controls.target.copy(centre);
+    camera.position.set(
+      centre.x + Math.sin(az) * Math.cos(el) * d,
+      centre.y + Math.sin(el) * d,
+      centre.z + Math.cos(az) * Math.cos(el) * d
+    );
+    controls.autoRotate = false;
+    controls.update();
+  }
+
+  // Keep the frame alive: the stage's own loop stops whenever the element is
+  // momentarily detached (preview re-renders), which leaves a blank canvas.
+  const loop = () => { controls.update(); renderer.render(scene, camera); };
+  renderer.setAnimationLoop(loop);
+  let seen = -1;
+  setInterval(() => {
+    const f = renderer.info.render.frame;
+    // rAF is suspended while the frame is offscreen (this page is embedded in
+    // the brand board), so drive one render directly rather than trusting it.
+    if (f === seen) { renderer.setAnimationLoop(loop); loop(); }
+    seen = renderer.info.render.frame;
+  }, 400);
+
+  let current = null;
+  function load(key) {
+    status.textContent = 'Building geometry…';
+    if (current) current.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    const tire = buildTire(THREE, { pattern: key, envMap: env });
+    current = tire;
+    stage.setObject(tire);
+    new THREE.Box3().setFromObject(tire).getCenter(centre);
+    heroAngle();
+    document.getElementById('s-prog').textContent = patternMeta[key].code;
+    status.textContent = patternMeta[key].label + ' · single-set lighting';
+  }
+
+  document.querySelectorAll('button.pat[data-p]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('button.pat[data-p]').forEach((o) =>
+        o.setAttribute('aria-pressed', String(o === b)));
+      load(b.dataset.p);
+    });
+  });
+  document.getElementById('hero').addEventListener('click', heroAngle);
+
+  // Still-frame mirror: WebGL canvases don't survive DOM-cloning capture,
+  // so bake the current frame into an <img> when a still is needed.
+  window.__mirror = (on) => {
+    const img = document.getElementById('mirror');
+    if (!on) { img.style.display = 'none'; return; }
+    renderer.render(scene, camera);
+    img.src = renderer.domElement.toDataURL('image/png');
+    img.style.display = 'block';
+  };
+
+  load(q.has('p') && patternMeta[q.get('p')] ? q.get('p') : 'winter');
+  if (q.has('p')) {
+    document.querySelectorAll('button.pat[data-p]').forEach((o) =>
+      o.setAttribute('aria-pressed', String(o.dataset.p === q.get('p'))));
+  }
+</script>
+</body>
+</html>

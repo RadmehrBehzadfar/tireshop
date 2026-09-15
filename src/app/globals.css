@@ -1,26 +1,213 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* ============================================================
+   FAHRENHEIT TIRE — LOCKED DESIGN TOKENS
+   Approved and in production. Do not re-derive or "improve".
+   Source of truth: designPrototype/README.md
+   ============================================================ */
 
+/* Font families point at the runtime variables next/font injects, so they
+   must be `inline` — otherwise Tailwind resolves them at build time, before
+   next/font has defined anything. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-archivo), system-ui, sans-serif;
+  --font-body: var(--font-barlow), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
+@theme {
+  /* ---------- Colour ---------- */
+  --color-void: #0c0f12; /* primary background */
+  --color-panel: #14181d; /* raised surfaces */
+  --color-panel-2: #1b2027; /* secondary surfaces */
+  --color-edge: #2a323b; /* 1px borders, dividers, disabled fill */
+  --color-torch: #ff5b04; /* SIGNATURE — cap at ~5% of any layout */
+  --color-torch-dark: #d94a00; /* hover / pressed only, never resting */
+  --color-steel: #8a99a8; /* secondary text */
+  --color-chrome: #e8edf2; /* primary text on dark */
+  --color-confirm: #4ade80; /* success only, never a brand colour */
+
+  /* Disabled-state values — these two exist only inside disabled states */
+  --color-disabled-text: #5a6570; /* secondary button, disabled */
+  --color-disabled-ghost: #3a434c; /* ghost button, disabled */
+
+  /* ---------- Type scale ---------- */
+  --text-display-xl: clamp(44px, 7vw, 92px);
+  --text-display-xl--line-height: 0.88;
+  --text-display-xl--letter-spacing: -0.035em;
+  --text-display-xl--font-weight: 900;
+
+  --text-display-l: 60px;
+  --text-display-l--line-height: 58px;
+  --text-display-l--letter-spacing: -0.03em;
+  --text-display-l--font-weight: 900;
+
+  --text-heading: 28px;
+  --text-heading--line-height: 32px;
+  --text-heading--letter-spacing: -0.02em;
+  --text-heading--font-weight: 800;
+
+  --text-subhead: 20px;
+  --text-subhead--line-height: 26px;
+  --text-subhead--letter-spacing: -0.01em;
+  --text-subhead--font-weight: 600;
+
+  --text-body: 16px;
+  --text-body--line-height: 26px;
+  --text-body--font-weight: 400;
+
+  --text-small: 14px;
+  --text-small--line-height: 21px;
+  --text-small--font-weight: 500;
+
+  --text-mono-spec: 16px;
+  --text-mono-spec--line-height: 22px;
+  --text-mono-spec--letter-spacing: 0.01em;
+  --text-mono-spec--font-weight: 500;
+
+  --text-mono-label: 11px;
+  --text-mono-label--line-height: 14px;
+  --text-mono-label--letter-spacing: 0.18em;
+  --text-mono-label--font-weight: 500;
+
+  /* ---------- Spacing — 4px base. Nothing sits on a half step. ---------- */
+  --spacing-s-1: 4px;
+  --spacing-s-2: 8px;
+  --spacing-s-3: 12px;
+  --spacing-s-4: 16px;
+  --spacing-s-5: 24px;
+  --spacing-s-6: 32px;
+  --spacing-s-7: 48px;
+  --spacing-s-8: 64px;
+  --spacing-s-9: 96px;
+  --spacing-s-10: 128px;
+
+  /* ---------- Grid ---------- */
+  --measure-max: 1400px; /* 12 columns, 24px gutters */
+}
+
+/* ============================================================
+   EDGE TREATMENT
+   No border-radius anywhere in the system. The corner treatment
+   is a chamfer — a clipped corner, like a machined part — cut on
+   the TOP-RIGHT and BOTTOM-LEFT only. Always those two corners.
+   ============================================================ */
+
+@utility chamfer-7 {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 7px) 0,
+    100% 7px,
+    100% 100%,
+    7px 100%,
+    0 calc(100% - 7px)
+  );
+}
+
+@utility chamfer-8 {
+  /* chips, inputs, badges */
+  clip-path: polygon(
+    0 0,
+    calc(100% - 8px) 0,
+    100% 8px,
+    100% 100%,
+    8px 100%,
+    0 calc(100% - 8px)
+  );
+}
+
+@utility chamfer-9 {
+  /* buttons */
+  clip-path: polygon(
+    0 0,
+    calc(100% - 9px) 0,
+    100% 9px,
+    100% 100%,
+    9px 100%,
+    0 calc(100% - 9px)
+  );
+}
+
+@utility chamfer-10 {
+  /* the 1px outer border wrapper behind a 9px button */
+  clip-path: polygon(
+    0 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% 100%,
+    10px 100%,
+    0 calc(100% - 10px)
+  );
+}
+
+@utility chamfer-14 {
+  /* product cards, panels, modals */
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+}
+
+/* ============================================================
+   BASE
+   Dark-first. Light layouts are the exception, used only where
+   the medium demands it: invoices, print documents, email.
+   ============================================================ */
+
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    color-scheme: dark;
   }
-}
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--color-void);
+    color: var(--color-chrome);
+    font-family: var(--font-body);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  /* Body copy carries pretty wrapping. */
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Display type is uppercase with tight tracking by default. */
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+
+  /* Monospace is a motif, not a fallback. Every tire size, load/speed
+     index, part number, price, order reference and storage bay number
+     renders in JetBrains Mono. 225/65R17 102H is never set in Barlow. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+  }
+
+  /* Focus: 2px Torch ring at 2px offset. No glow, ever. */
+  :focus-visible {
+    outline: 2px solid var(--color-torch);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-torch);
+    color: var(--color-void);
+  }
 }

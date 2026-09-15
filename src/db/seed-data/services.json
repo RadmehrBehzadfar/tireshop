@@ -1,0 +1,198 @@
+[
+  {
+    "sku": "SVC-STORAGE-SEASON",
+    "name": "Seasonal tire storage",
+    "kind": "storage",
+    "priceCents": 8995,
+    "unit": "per season",
+    "blurb": "We take your off-season set, wash it, inspect it, bag it and rack it indoors until you need it back.",
+    "features": [
+      "Washed and tread-depth checked before it goes on the rack",
+      "Heated indoor bay, not a shipping container in the yard",
+      "Photographed and tagged with a bay number you can look up",
+      "Covered against fire and theft while it is in our care"
+    ]
+  },
+  {
+    "sku": "SVC-STORAGE-CHANGEOVER",
+    "name": "Storage and changeover bundle",
+    "kind": "storage",
+    "priceCents": 17995,
+    "unit": "per season",
+    "blurb": "Storage for the season plus the changeover appointment at the end of it. Book once and we call you when the weather turns.",
+    "features": [
+      "Includes the full seasonal storage fee",
+      "Includes a four-wheel changeover on rims",
+      "We book the appointment and text you the slot",
+      "Free torque re-check at 100 km"
+    ]
+  },
+  {
+    "sku": "SVC-MOUNT-BALANCE",
+    "name": "Mount and balance",
+    "kind": "install",
+    "priceCents": 3495,
+    "unit": "per tire",
+    "blurb": "New tire onto your wheel, balanced on the machine, torqued to the manufacturer's spec.",
+    "features": [
+      "Bead seat cleaned before the tire goes on",
+      "Dynamic balance with clip-on or adhesive weights",
+      "Torqued with a calibrated wrench, never an impact gun",
+      "Free torque re-check at 100 km"
+    ]
+  },
+  {
+    "sku": "SVC-CHANGEOVER",
+    "name": "Seasonal changeover, tires on rims",
+    "kind": "install",
+    "priceCents": 2249,
+    "unit": "per tire",
+    "blurb": "Swap a full set that is already mounted on its own rims. Usually about forty minutes for the car.",
+    "features": [
+      "No tire machine involved, so it is quick",
+      "Pressures set to the door placard, not to 35 across the board",
+      "Brake and tread-depth check while the wheels are off",
+      "Free torque re-check at 100 km"
+    ]
+  },
+  {
+    "sku": "SVC-TPMS-KIT",
+    "name": "TPMS service kit",
+    "kind": "install",
+    "priceCents": 1495,
+    "unit": "per tire",
+    "blurb": "New seal, valve core, nut and cap on your existing sensor. Done every time a TPMS wheel comes off the rim.",
+    "features": [
+      "Replaces the rubber seal, valve core, nut and cap",
+      "Sensor re-torqued to spec",
+      "Relearn procedure run before the car leaves",
+      "Required by most manufacturers at every mount"
+    ]
+  },
+  {
+    "sku": "SVC-TPMS-SENSOR",
+    "name": "TPMS sensor replacement",
+    "kind": "install",
+    "priceCents": 8995,
+    "unit": "per tire",
+    "blurb": "Programmable sensor for when the original battery has died. Ten-year battery, cloned to your vehicle's ID.",
+    "features": [
+      "Programmable sensor, cloned so no dealer visit is needed",
+      "Ten-year sealed battery",
+      "Includes the service kit and the relearn",
+      "Fits most 2008 and newer vehicles"
+    ]
+  },
+  {
+    "sku": "SVC-VALVE-STEM",
+    "name": "Rubber valve stem",
+    "kind": "install",
+    "priceCents": 595,
+    "unit": "per tire",
+    "blurb": "Standard snap-in stem for steel and non-TPMS wheels. Replaced with every new tire, no exceptions.",
+    "features": [
+      "Snap-in rubber stem, TR413 pattern",
+      "Rated to 65 psi cold",
+      "Replaced at every new tire mount",
+      "Metal stems available on request"
+    ]
+  },
+  {
+    "sku": "SVC-DISPOSAL",
+    "name": "Tire disposal",
+    "kind": "labour",
+    "priceCents": 700,
+    "unit": "per tire",
+    "blurb": "We take the old casing off your hands and send it into the Ontario recycling stream.",
+    "features": [
+      "Casing goes to a licensed Ontario recycling processor",
+      "Charged per casing left with us",
+      "Separate from the provincial eco fee charged on new tires",
+      "Old rims taken at no extra charge"
+    ]
+  },
+  {
+    "sku": "SVC-FLAT-REPAIR",
+    "name": "Flat repair",
+    "kind": "labour",
+    "priceCents": 4495,
+    "unit": "per tire",
+    "blurb": "A proper patch-plug from inside the tire. If the puncture is in the shoulder we will tell you it cannot be repaired.",
+    "features": [
+      "Tire comes off the rim and gets inspected from the inside",
+      "Combination patch-plug, never a rope plug left in the tread",
+      "Tread-area punctures up to 6 mm only",
+      "Rebalanced before it goes back on the car"
+    ]
+  },
+  {
+    "sku": "SVC-ROADFORCE",
+    "name": "Road force balance",
+    "kind": "labour",
+    "priceCents": 4995,
+    "unit": "per tire",
+    "blurb": "For a vibration that a normal spin balance will not fix. Loads the tire against a roller to find stiffness variation.",
+    "features": [
+      "Simulates road load against a 600 lb roller",
+      "Finds tire and wheel runout that a spin balance misses",
+      "Match-mounts the tire to the wheel's low spot",
+      "You get the measured road force number for each wheel"
+    ]
+  },
+  {
+    "sku": "SVC-ALIGNMENT-CHECK",
+    "name": "Alignment check",
+    "kind": "labour",
+    "priceCents": 4995,
+    "unit": "per vehicle",
+    "blurb": "Four-wheel measurement with a printout. Credited against the alignment if you have the work done here.",
+    "features": [
+      "Camber, caster and toe measured on all four wheels",
+      "Printed measurement sheet you keep",
+      "Credited in full against an alignment on the same visit",
+      "About twenty minutes on the rack"
+    ]
+  },
+  {
+    "sku": "SVC-ALIGNMENT",
+    "name": "Four-wheel alignment",
+    "kind": "labour",
+    "priceCents": 12995,
+    "unit": "per vehicle",
+    "blurb": "Camber, caster and toe set back to the manufacturer's spec. Worth doing whenever you put a new set on.",
+    "features": [
+      "All four wheels set to factory spec",
+      "Before-and-after measurement sheet included",
+      "Recommended with every new set of tires",
+      "Any seized or worn parts quoted before we touch them"
+    ]
+  },
+  {
+    "sku": "SVC-TORQUE-RECHECK",
+    "name": "Wheel torque re-check",
+    "kind": "labour",
+    "priceCents": 0,
+    "unit": "per vehicle",
+    "blurb": "Come back at 100 km and we re-torque every wheel. No charge, no appointment, whether we sold you the tires or not.",
+    "features": [
+      "Free on any wheel this shop has had off",
+      "No appointment needed, drive-up bay",
+      "Takes about five minutes",
+      "Required by our own workmanship warranty"
+    ]
+  },
+  {
+    "sku": "SVC-AFTERHOURS-DROPOFF",
+    "name": "After-hours drop-off",
+    "kind": "labour",
+    "priceCents": 0,
+    "unit": "per vehicle",
+    "blurb": "Leave the car overnight in the fenced lot with the keys in the drop box. Work starts at seven.",
+    "features": [
+      "Fenced, lit and camera-covered lot",
+      "Key drop box at the shop door",
+      "Booked online, no phone call needed",
+      "No charge"
+    ]
+  }
+]

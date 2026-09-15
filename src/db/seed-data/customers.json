@@ -1,0 +1,82 @@
+[
+  {
+    "email": "owner@fahrenheittire.ca",
+    "name": "Sal Vitale",
+    "password": "demo1234",
+    "role": "owner",
+    "phone": "905-555-0101",
+    "city": "Markham"
+  },
+  {
+    "email": "staff@fahrenheittire.ca",
+    "name": "Priya Raman",
+    "password": "demo1234",
+    "role": "staff",
+    "phone": "905-555-0102",
+    "city": "Markham"
+  },
+  {
+    "email": "amara.osei@example.ca",
+    "name": "Amara Osei",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "416-555-0118",
+    "city": "Scarborough"
+  },
+  {
+    "email": "dmytro.kovalenko@example.ca",
+    "name": "Dmytro Kovalenko",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "905-555-0124",
+    "city": "Richmond Hill"
+  },
+  {
+    "email": "jenn.tremblay@example.ca",
+    "name": "Jenn Tremblay",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "647-555-0132",
+    "city": "North York"
+  },
+  {
+    "email": "raj.sandhu@example.ca",
+    "name": "Raj Sandhu",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "905-555-0147",
+    "city": "Vaughan"
+  },
+  {
+    "email": "wei.chen@example.ca",
+    "name": "Wei Chen",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "905-555-0153",
+    "city": "Unionville"
+  },
+  {
+    "email": "mike.doucette@example.ca",
+    "name": "Mike Doucette",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "289-555-0165",
+    "city": "Pickering"
+  },
+  {
+    "email": "fatima.haddad@example.ca",
+    "name": "Fatima Haddad",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "905-555-0171",
+    "city": "Ajax"
+  },
+  {
+    "email": "laura.mccutcheon@example.ca",
+    "name": "Laura McCutcheon",
+    "password": "demo1234",
+    "role": "customer",
+    "phone": "905-555-0189",
+    "city": "Markham"
+  }
+]

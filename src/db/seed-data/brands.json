@@ -1,0 +1,44 @@
+[
+  {
+    "id": "torch",
+    "name": "Torch",
+    "house": true,
+    "blurb": "The Fahrenheit house line. Built to a spec we set and sold at our cost plus a fair margin, with nobody in the middle taking a cut."
+  },
+  {
+    "id": "boreal",
+    "name": "Boreal",
+    "house": false,
+    "blurb": "Canadian winter and all-weather specialist. Everything in the range is designed around salt, slush and a February parking lot."
+  },
+  {
+    "id": "halden",
+    "name": "Halden",
+    "house": false,
+    "blurb": "Scandinavian. Premium winter and all-weather, V-rated, for cars that came on seventeens and up."
+  },
+  {
+    "id": "vantis",
+    "name": "Vantis",
+    "house": false,
+    "blurb": "European premium. Grand touring and ultra-high-performance only, and priced accordingly."
+  },
+  {
+    "id": "kestrel",
+    "name": "Kestrel",
+    "house": false,
+    "blurb": "The sensible middle. Most of the performance of a premium brand for about three quarters of the money."
+  },
+  {
+    "id": "sawtooth",
+    "name": "Sawtooth",
+    "house": false,
+    "blurb": "Light truck and all-terrain only. Load Range E where it matters, and not a single car tire in the range."
+  },
+  {
+    "id": "zentek",
+    "name": "Zentek",
+    "house": false,
+    "blurb": "The budget shelf. Honest entry-level rubber for a second set, a lease return, or a car on its last two winters."
+  }
+]
