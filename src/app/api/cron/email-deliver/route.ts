@@ -1,5 +1,5 @@
 /**
- * GET /api/cron/email-deliver — every minute (vercel.json).
+ * GET /api/cron/email-deliver — daily on Vercel Hobby, every minute on Pro (src/lib/jobs/schedule.ts).
  *
  * Drains the email outbox (deliverDue in @/lib/email/outbox): claims due rows
  * atomically, sends, backs off on failure and gives up after six attempts,

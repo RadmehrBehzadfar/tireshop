@@ -1,5 +1,5 @@
 /**
- * GET /api/cron/kaissa-retry-orders — every minute (vercel.json).
+ * GET /api/cron/kaissa-retry-orders — daily on Vercel Hobby, every minute on Pro (src/lib/jobs/schedule.ts).
  *
  * The retry job of spec section 6.4: gives up on card holds about to lapse,
  * sweeps checkouts that died before recording their payment, sends the

@@ -224,6 +224,7 @@ test("jobHealth: never run is late; a recent ok is not; the last finished failur
 
 test("jobHealth: late is measured from the last SUCCESSFUL run, so a job that runs but always fails goes late (P-006)", async () => {
   const now = Date.now();
+  const window = JOBS["email-deliver"].lateAfterMs;
   const rows = [
     // Called every minute, failing every time for ten minutes.
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((m) => ({
@@ -233,7 +234,8 @@ test("jobHealth: late is measured from the last SUCCESSFUL run, so a job that ru
       finishedAt: now - m * 60_000 + 1_000,
       detail: "failed",
     })),
-    { name: "email-deliver", status: "ok", startedAt: now - 11 * 60_000, finishedAt: now - 11 * 60_000 + 1_000 },
+    // The last success, a minute past the job's window (5 minutes on Pro, a day on Hobby).
+    { name: "email-deliver", status: "ok", startedAt: now - window - 60_000, finishedAt: now - window - 59_000 },
     // A healthy no-op (Kaissa not configured) is a success for this purpose.
     { name: "kaissa-retry-orders", status: "skipped", startedAt: now - 60_000, finishedAt: now - 60_000 },
   ];
@@ -242,7 +244,7 @@ test("jobHealth: late is measured from the last SUCCESSFUL run, so a job that ru
   const byName = Object.fromEntries((await jobHealth(now)).map((job) => [job.name, job]));
   assert.equal(byName["email-deliver"].lastRunAt, now - 60_000, "it IS being called");
   assert.equal(byName["email-deliver"].failing, true);
-  assert.equal(byName["email-deliver"].late, true, "no success for 11 minutes against a 5-minute window");
+  assert.equal(byName["email-deliver"].late, true, "no success for longer than its window");
   assert.equal(byName["kaissa-retry-orders"].late, false);
 });
 

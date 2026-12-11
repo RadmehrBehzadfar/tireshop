@@ -133,10 +133,11 @@ test("deep: a public table without row-level security fails the check, by name",
 });
 
 test("deep: a job that never ran, or last succeeded too long ago, is late", async () => {
-  await recordRuns(NOW - 10 * 60_000, ["email-deliver"]);
+  // Last seen five minutes past its own window, whatever the plan's cadence makes that.
+  await recordRuns(NOW - JOBS["email-deliver"].lateAfterMs - 5 * 60_000, ["email-deliver"]);
   const health = await deepHealth({ now: NOW });
   const email = health.jobs.find((job) => job.name === "email-deliver");
-  assert.equal(email.late, true, "a minute job last seen ten minutes ago");
+  assert.equal(email.late, true, "last seen past its window");
   const retention = health.jobs.find((job) => job.name === "retention");
   assert.equal(retention.lastStatus, null);
   assert.equal(retention.late, true, "never ran");

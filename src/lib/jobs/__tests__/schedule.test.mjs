@@ -19,7 +19,7 @@ import { test } from "node:test";
 
 import "../../../test/setup.mjs";
 
-const { JOBS, JOB_NAMES, isJobName } = await import("@/lib/jobs/schedule");
+const { JOBS, JOB_NAMES, PRO_CADENCE, isJobName } = await import("@/lib/jobs/schedule");
 
 const ROOT = new URL("../../../../", import.meta.url);
 const routeFile = (name) => new URL(`src/app/api/cron/${name}/route.ts`, ROOT);
@@ -52,13 +52,20 @@ test("every schedule is a valid five-field cron line", () => {
   }
 });
 
-test("the cadences the brief asks for", () => {
-  assert.equal(JOBS["kaissa-retry-orders"].schedule, "* * * * *");
-  assert.equal(JOBS["email-deliver"].schedule, "* * * * *");
+test("today: every job fits Vercel Hobby, which refuses a cron line that runs more than once a day", () => {
+  for (const name of JOB_NAMES) {
+    assert.match(JOBS[name].schedule, /^\d+ \d+ \* \* \*$/, `${name} runs once a day`);
+  }
+});
+
+test("the cadences the brief asks for are kept, ready for Vercel Pro", () => {
+  assert.equal(PRO_CADENCE["kaissa-retry-orders"].schedule, "* * * * *");
+  assert.equal(PRO_CADENCE["email-deliver"].schedule, "* * * * *");
   // Spec 6.5: every 10-15 minutes.
-  assert.match(JOBS["kaissa-refresh-status"].schedule, /^\*\/(10|11|12|13|14|15) \* \* \* \*$/);
-  for (const daily of ["kaissa-catalog-sync", "retention", "storage-reminders", "reservation-expiry"]) {
-    assert.match(JOBS[daily].schedule, /^\d+ \d+ \* \* \*$/, `${daily} runs once a day`);
+  assert.match(PRO_CADENCE["kaissa-refresh-status"].schedule, /^\*\/(10|11|12|13|14|15) \* \* \* \*$/);
+  for (const [name, cadence] of Object.entries(PRO_CADENCE)) {
+    for (const field of cadence.schedule.split(" ")) assert.match(field, CRON_FIELD, name);
+    assert.ok(cadence.lateAfterMs <= 30 * 60_000, `${name} is reported late within half an hour on Pro`);
   }
 });
 

@@ -6,6 +6,17 @@
  * with this table; both are literals (Vercel and Next read them statically),
  * so src/lib/jobs/__tests__/schedule.test.mjs checks them against it.
  *
+ * ── TODAY'S CADENCE: VERCEL HOBBY ───────────────────────────────────────────
+ * The hosted demo runs on Vercel's free Hobby plan, which refuses (fails the
+ * deployment) any cron line that runs more than once a day. So every job here
+ * is daily for now. Nothing is lost in a demo: Kaissa is off, and email goes
+ * out from `after()` straight after the response, the cron being only a backup.
+ *
+ * The real shop runs on Vercel Pro and MUST restore PRO_CADENCE below (in this
+ * table and vercel.json; docs/DEPLOYMENT.md Stage D): Kaissa retries every
+ * minute because the customer was told "received, being confirmed".
+ * ────────────────────────────────────────────────────────────────────────────
+ *
  * Times are UTC, because Vercel Cron is. Toronto is UTC−4 in summer and UTC−5
  * in winter, so "07:00 UTC" is 03:00 or 02:00 at the shop — both overnight.
  *
@@ -55,10 +66,10 @@ export const JOBS: Record<JobName, JobDefinition> = {
      because the customer was told "received, being confirmed". */
   "kaissa-retry-orders": {
     path: "/api/cron/kaissa-retry-orders",
-    schedule: "* * * * *",
+    schedule: "0 8 * * *",
     maxDurationSeconds: 60,
     budgetMs: 40_000,
-    lateAfterMs: 5 * MINUTE,
+    lateAfterMs: 26 * HOUR,
     kaissa: true,
     description: "Resend web orders Kaissa has not confirmed; void holds about to lapse; 15-minute delay notices.",
   },
@@ -66,10 +77,10 @@ export const JOBS: Record<JobName, JobDefinition> = {
      or accepted". Every 10: the spec's floor, and 30 reads at most a run. */
   "kaissa-refresh-status": {
     path: "/api/cron/kaissa-refresh-status",
-    schedule: "*/10 * * * *",
+    schedule: "15 8 * * *",
     maxDurationSeconds: 60,
     budgetMs: 40_000,
-    lateAfterMs: 30 * MINUTE,
+    lateAfterMs: 26 * HOUR,
     kaissa: true,
     description: "Read back the Kaissa status of web orders still received or accepted.",
   },
@@ -86,10 +97,10 @@ export const JOBS: Record<JobName, JobDefinition> = {
   /* The outbox drain. deliverDue stops itself after 45 s (DELIVERY_POLICY). */
   "email-deliver": {
     path: "/api/cron/email-deliver",
-    schedule: "* * * * *",
+    schedule: "45 8 * * *",
     maxDurationSeconds: 60,
     budgetMs: 45_000,
-    lateAfterMs: 5 * MINUTE,
+    lateAfterMs: 26 * HOUR,
     kaissa: false,
     description: "Deliver queued email, with backoff; give up and alert after six attempts.",
   },
@@ -128,6 +139,17 @@ export const JOBS: Record<JobName, JobDefinition> = {
 };
 
 export const JOB_NAMES = Object.keys(JOBS) as JobName[];
+
+/**
+ * The cadence the brief asks for, which needs Vercel Pro. Restore these
+ * schedules and late-after limits (here and in vercel.json) when the real shop
+ * goes live; the jobs not listed are daily on both plans.
+ */
+export const PRO_CADENCE: Partial<Record<JobName, { schedule: string; lateAfterMs: number }>> = {
+  "kaissa-retry-orders": { schedule: "* * * * *", lateAfterMs: 5 * MINUTE },
+  "kaissa-refresh-status": { schedule: "*/10 * * * *", lateAfterMs: 30 * MINUTE },
+  "email-deliver": { schedule: "* * * * *", lateAfterMs: 5 * MINUTE },
+};
 
 export function isJobName(value: unknown): value is JobName {
   return typeof value === "string" && Object.hasOwn(JOBS, value);

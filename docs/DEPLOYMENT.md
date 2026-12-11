@@ -219,9 +219,13 @@ Vercel → project → **Domains**: add the domain and follow its DNS instructio
 - **Monitoring**: point an uptime monitor at `https://<domain>/api/health`. For the deep check,
   call `/api/health/deep` with the header `Authorization: Bearer <HEALTH_TOKEN>`; it reports
   the database, migrations, email backlog, scheduled jobs and configuration.
-- **Scheduled jobs** run from `vercel.json`: email delivery and Kaissa retries every minute,
-  Kaissa status every 10 minutes, and daily catalogue sync, retention clean-up, storage
-  swap reminders and expiry of reservations nobody showed up for.
+- **Scheduled jobs** run from `vercel.json`. **Today every job runs once a day**, because the
+  demo is on Vercel's free Hobby plan, which refuses any job that runs more often. Before the
+  real shop goes live on Pro, restore the cadence the shop needs: copy the three schedules
+  in `PRO_CADENCE` (`src/lib/jobs/schedule.ts`) into `JOBS` there and into `vercel.json`,
+  with their `lateAfterMs`, and update `schedule.test.mjs`. That is email delivery and
+  Kaissa retries every minute, and Kaissa status every 10 minutes. Without it a web order
+  Kaissa has not confirmed waits up to a day to be resent.
 - **GitHub**: make the `ci / verify` check required on the main branch, and turn on
   "wait for checks" in Vercel, so a failing build is never deployed.
 - **Backups**: Supabase daily backups (Pro), or point-in-time recovery.
