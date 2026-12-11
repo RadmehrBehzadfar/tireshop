@@ -79,6 +79,25 @@ function run(command, args, env) {
   });
 }
 
+/**
+ * Why this build would deploy a site that cannot start, or null.
+ *
+ * On Vercel, a build with no DATABASE_URL and no DEMO_MODE=1 compiles fine and
+ * is promoted, and then every request fails: there is no database to open.
+ * That would replace a working deployment with a broken one, so the build
+ * stops here instead and the previous deployment stays live.
+ */
+export function deploymentProblem(source = process.env) {
+  if (!(source.VERCEL ?? "").trim()) return null;
+  if ((source.DATABASE_URL ?? "").trim()) return null;
+  if ((source.DEMO_MODE ?? "").trim() === "1") return null;
+  return (
+    "this Vercel build has neither DATABASE_URL nor DEMO_MODE=1, so the site it produces could not open a database. " +
+    "Set DEMO_MODE=1 (the self-contained demo) or DATABASE_URL (a real database) in Vercel: " +
+    "Project, Settings, Environment Variables. Then redeploy. Nothing was deployed; the previous deployment stays live."
+  );
+}
+
 /** `npm run <script>`, through the npm that is running this build when there is one. */
 function npmRun(script, env) {
   const npmCli = process.env.npm_execpath;
@@ -93,6 +112,9 @@ function npmRun(script, env) {
 
 async function main() {
   const extraArgs = process.argv.slice(2);
+
+  const problem = deploymentProblem();
+  if (problem) throw new Error(problem);
 
   const plan = migrationPlan();
   if (plan.migrate) {

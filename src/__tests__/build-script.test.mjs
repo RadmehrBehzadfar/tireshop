@@ -7,7 +7,7 @@ import "../test/isolate-env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { buildEnvironment, migrationPlan } = await import("../../scripts/build.mjs");
+const { buildEnvironment, deploymentProblem, migrationPlan } = await import("../../scripts/build.mjs");
 
 test("every secret and every database URL is withheld from next build; the rest passes", () => {
   const { env, removed } = buildEnvironment({
@@ -53,4 +53,13 @@ test("does not migrate without a database, or on a Vercel preview", () => {
   assert.equal(preview.migrate, false);
   assert.match(preview.reason, /preview/);
   assert.equal(migrationPlan({ VERCEL_ENV: "production", DATABASE_URL_DIRECT: "postgres://prod" }).migrate, true);
+});
+
+test("a Vercel build with no database and no demo stops, so it cannot replace a working deployment", () => {
+  assert.match(deploymentProblem({ VERCEL: "1" }), /neither DATABASE_URL nor DEMO_MODE=1/);
+  assert.match(deploymentProblem({ VERCEL: "1", DEMO_MODE: "shared" }), /DEMO_MODE=1/, "shared needs its database");
+  assert.equal(deploymentProblem({ VERCEL: "1", DEMO_MODE: "1" }), null);
+  assert.equal(deploymentProblem({ VERCEL: "1", DATABASE_URL: "postgres://u:p@h:6543/db" }), null);
+  // Off Vercel (CI, a laptop) the build is not deploying anything.
+  assert.equal(deploymentProblem({}), null);
 });

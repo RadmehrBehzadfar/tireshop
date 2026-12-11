@@ -39,9 +39,10 @@ Commands below are for Windows PowerShell, run from the project folder.
 ### Step 2 — Configure the Vercel project
 Vercel → the project → **Settings**:
 
-1. **Build and Deployment** → Build Command: **clear any override** so it uses the default
-   (`npm run build`). An old override such as `npm run db:reset && npm run build` now fails
-   on purpose: that command refuses to run on hosted infrastructure.
+1. **Build and Deployment** → Build Command: nothing to do. `vercel.json` sets it to
+   `npm run build`, which wins over the dashboard, so the old override
+   `npm run db:reset && npm run build` no longer runs (it would fail on purpose: db:reset
+   refuses to run on hosted infrastructure). Clear the override anyway, to avoid confusion.
 2. **Environment Variables**, for the **Production** environment:
 
 | Name | Value |
