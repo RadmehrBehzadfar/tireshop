@@ -1,14 +1,41 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 
 import { placeOrder } from "@/app/(shop)/actions";
 import { Button, Rule } from "@/components/ui";
+import { ECO_FEE_CENTS_PER_TIRE, formatCents } from "@/lib/money";
 
 import { Field, Select, TextArea, TextInput } from "./Field";
 import { IDLE } from "./form-state";
 import type { SlotDay } from "./scheduling";
 import type { StorageSeasonOption } from "./scheduling";
+import { ADDRESS_LINES, SHOP } from "./shop-info";
+
+/**
+ * What the customer is agreeing to pay, worked out on the server from the
+ * priced cart. Shown above Place order because the Consumer Protection Act
+ * wants the total payable — including what is collected at the counter —
+ * before the agreement, not after it (O. Reg. 17/05 s.32; P-023).
+ */
+export type CheckoutCharges = {
+  /** True when nothing is taken online: the order is a reservation paid at the counter. */
+  payInStore: boolean;
+  /** The order total: what is charged online, or paid at the counter in pay-in-store mode. */
+  orderTotalCents: number;
+  tireCount: number;
+  /** Ontario recycling fee plus its HST, always collected in store. */
+  inStoreFeesCents: number;
+  /** orderTotalCents + inStoreFeesCents. */
+  totalWithFeesCents: number;
+};
+
+/** What the form carries back so placeOrder can tell whether the order changed under the customer (P-040). */
+export type CheckoutSeen = {
+  fingerprint: string;
+  totalCents: number;
+};
 
 export type CheckoutDefaults = {
   name: string;
@@ -41,6 +68,10 @@ export function CheckoutForm({
   appointmentType,
   storageSeasons,
   signedIn,
+  charges,
+  seen,
+  termsVersion,
+  pickup,
 }: {
   defaults: CheckoutDefaults;
   slots: SlotDay[];
@@ -49,14 +80,24 @@ export function CheckoutForm({
   /** Empty when there is no storage line in the basket. */
   storageSeasons: StorageSeasonOption[];
   signedIn: boolean;
+  charges: CheckoutCharges;
+  seen: CheckoutSeen;
+  /** The terms-of-sale version the order will record. */
+  termsVersion: string;
+  /** Collected loose at the counter: no bay, so the customer is told when to expect the call. */
+  pickup: boolean;
 }) {
   const [state, formAction, pending] = useActionState(placeOrder, IDLE);
   const errors = state.errors ?? {};
   const copy = appointmentType ? APPOINTMENT_COPY[appointmentType] : null;
   const noSlots = appointmentType != null && slots.length === 0;
+  const storage = storageSeasons.length > 0;
 
   return (
     <form action={formAction} className="flex flex-col gap-s-6">
+      <input type="hidden" name="fingerprint" value={seen.fingerprint} />
+      <input type="hidden" name="seenTotalCents" value={seen.totalCents} />
+
       <fieldset className="flex flex-col gap-s-4">
         <legend className="font-display text-heading text-chrome">Who we are calling</legend>
 
@@ -251,19 +292,167 @@ export function CheckoutForm({
         <TextArea id="notes" name="notes" maxLength={500} rows={3} />
       </Field>
 
-      <div className="flex flex-col gap-s-3 border border-edge bg-panel-2 p-s-5 chamfer-14">
-        <p className="font-mono text-mono-label text-torch uppercase">
-          Demo checkout — no payment is processed
+      <section aria-labelledby="checkout-payment" className="flex flex-col gap-s-3 border border-edge bg-panel-2 p-s-5 chamfer-14">
+        <h2 id="checkout-payment" className="font-mono text-mono-label text-steel uppercase">
+          {charges.payInStore ? "Pay in store" : "Payment"}
+        </h2>
+        {charges.payInStore ? (
+          <p className="max-w-[60ch] text-small text-steel">
+            Pay at the counter when you come in. Nothing is charged online and no card details are
+            asked for anywhere on this site. Placing the order reserves
+            {charges.tireCount > 0 ? " the tires" : " the work"}
+            {appointmentType ? " and holds the bay" : ""}.
+          </p>
+        ) : (
+          <p className="max-w-[60ch] text-small text-steel">
+            Your card is held for the order total when you place it and charged once the shop
+            confirms the order. If it does not go ahead, the hold is released.
+          </p>
+        )}
+        <dl className="flex flex-col divide-y divide-edge">
+          <div className="flex items-baseline justify-between gap-s-4 py-s-2">
+            <dt className="text-small text-steel">Charged today</dt>
+            <dd className="font-mono text-mono-spec text-chrome tabular-nums">
+              {formatCents(charges.payInStore ? 0 : charges.orderTotalCents)}
+            </dd>
+          </div>
+          {charges.payInStore ? (
+            <div className="flex items-baseline justify-between gap-s-4 py-s-2">
+              <dt className="text-small text-steel">Order total, paid at the counter</dt>
+              <dd className="font-mono text-mono-spec text-chrome tabular-nums">
+                {formatCents(charges.orderTotalCents)}
+              </dd>
+            </div>
+          ) : null}
+          {charges.tireCount > 0 ? (
+            <div className="flex items-baseline justify-between gap-s-4 py-s-2">
+              <dt className="text-small text-steel">
+                Ontario recycling fee, in store{" "}
+                <span className="font-mono text-chrome">
+                  {charges.tireCount} × {formatCents(ECO_FEE_CENTS_PER_TIRE)}
+                </span>{" "}
+                + HST
+              </dt>
+              <dd className="font-mono text-mono-spec text-chrome tabular-nums">
+                {formatCents(charges.inStoreFeesCents)}
+              </dd>
+            </div>
+          ) : null}
+          <div className="flex items-baseline justify-between gap-s-4 py-s-2">
+            <dt className="text-small text-chrome">Total including in-store fees</dt>
+            <dd className="font-mono text-mono-spec font-medium text-chrome tabular-nums">
+              {formatCents(charges.totalWithFeesCents)}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="checkout-seller" className="flex flex-col gap-s-3">
+        <h2 id="checkout-seller" className="font-mono text-mono-label text-steel uppercase">
+          Who you are buying from
+        </h2>
+        <div className="grid gap-s-4 sm:grid-cols-2">
+          <address className="flex flex-col gap-s-1 text-small text-steel not-italic">
+            <span className="text-chrome">{SHOP.legalName}</span>
+            {ADDRESS_LINES.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+            <a href={SHOP.phoneHref} className="font-mono text-chrome hover:text-torch">
+              {SHOP.phone}
+            </a>
+            <a href={`mailto:${SHOP.email}`} className="font-mono text-chrome hover:text-torch">
+              {SHOP.email}
+            </a>
+            {SHOP.hstNumber ? (
+              <span>
+                HST registration <span className="font-mono text-chrome">{SHOP.hstNumber}</span>
+              </span>
+            ) : null}
+          </address>
+          <div className="flex flex-col gap-s-2 text-small text-steel">
+            <p>
+              <span className="text-chrome">Changing your mind.</span> Call or email before your
+              {appointmentType ? " appointment" : " collection"} and we cancel the order.
+              {charges.payInStore
+                ? " Nothing is charged online, so cancelling costs you nothing."
+                : " Any hold on your card is released, and money taken is refunded to the same card."}
+              {signedIn ? " You can also cancel it from your account until the work starts." : ""}
+            </p>
+            {pickup ? (
+              <p>
+                <span className="text-chrome">Collecting.</span> We call or text when the order is
+                ready at the counter, and hold it for you there.
+              </p>
+            ) : null}
+            <p>The full cancellation, return and refund policy is in the terms of sale below.</p>
+          </div>
+        </div>
+      </section>
+
+      <div className="flex flex-col gap-s-3">
+        <p className="text-small text-steel">
+          Read before you order:{" "}
+          <Link
+            href="/terms"
+            target="_blank"
+            rel="noopener"
+            className="text-chrome underline underline-offset-4 hover:text-torch"
+          >
+            Terms of sale
+          </Link>
+          {storage ? (
+            <>
+              {" · "}
+              <Link
+                href="/storage-terms"
+                target="_blank"
+                rel="noopener"
+                className="text-chrome underline underline-offset-4 hover:text-torch"
+              >
+                Storage terms
+              </Link>
+            </>
+          ) : null}
+          {" · "}
+          <Link
+            href="/privacy"
+            target="_blank"
+            rel="noopener"
+            className="text-chrome underline underline-offset-4 hover:text-torch"
+          >
+            Privacy policy
+          </Link>
         </p>
-        <p className="max-w-[60ch] text-small text-steel">
-          This storefront is a demonstration. No card details are collected anywhere on this site
-          and nothing is charged. Placing the order writes a real order and a real appointment so
-          you can see the whole path end to end.
-        </p>
-        <p className="max-w-[60ch] text-small text-steel">
-          Ontario&rsquo;s tire recycling fee is charged in store when you collect, so it is not in
-          the total above. Everything else you owe is.
-        </p>
+
+        <label
+          htmlFor="terms"
+          className={`flex cursor-pointer items-start gap-s-3 border bg-panel px-s-4 py-s-3 transition-colors hover:bg-panel-2 ${
+            errors.terms ? "border-torch" : "border-edge"
+          }`}
+        >
+          <input
+            id="terms"
+            name="terms"
+            value="accepted"
+            type="checkbox"
+            required
+            aria-invalid={Boolean(errors.terms)}
+            aria-describedby={errors.terms ? "terms-error" : undefined}
+            className="mt-[3px] h-[16px] w-[16px] shrink-0 appearance-none border border-steel bg-void checked:border-torch checked:bg-torch focus-visible:outline-2 focus-visible:outline-torch focus-visible:outline-offset-2"
+          />
+          <span className="min-w-0 flex-1 text-body text-chrome">
+            I agree to the terms of sale
+            {storage ? " and the storage terms" : ""}.
+            <span className="mt-s-1 block font-mono text-[11px] leading-[16px] tracking-[0.08em] text-steel uppercase">
+              Terms version {termsVersion}
+            </span>
+          </span>
+        </label>
+        {errors.terms ? (
+          <p id="terms-error" className="font-mono text-[11px] leading-[16px] tracking-[0.08em] text-torch uppercase">
+            {errors.terms}
+          </p>
+        ) : null}
       </div>
 
       {state.message && !state.ok ? (

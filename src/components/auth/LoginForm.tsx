@@ -10,7 +10,11 @@ import { DemoCredentials } from "./DemoCredentials";
 import { Field } from "./Field";
 import { FormAlert } from "./FormAlert";
 
-export function LoginForm({ next }: { next?: string }) {
+/**
+ * `showDemo` comes from the server page (isDemo()): a client component cannot
+ * read the environment, and the demo panel must never render on a real shop.
+ */
+export function LoginForm({ next, showDemo = false }: { next?: string; showDemo?: boolean }) {
   const [state, formAction, pending] = useActionState(loginAction, EMPTY_AUTH_STATE);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -58,6 +62,15 @@ export function LoginForm({ next }: { next?: string }) {
         <Button type="submit" loading={pending} className="w-full">
           Sign in
         </Button>
+
+        {/* Not carrying the typed address in the URL: a query string lands in
+            browser history and access logs, and an address is personal data. */}
+        <Link
+          href="/forgot"
+          className="self-start font-mono text-mono-label uppercase text-steel hover:text-chrome"
+        >
+          Forgotten your password?
+        </Link>
       </form>
 
       <p className="text-small text-steel">
@@ -72,15 +85,17 @@ export function LoginForm({ next }: { next?: string }) {
         fitment on file.
       </p>
 
-      <DemoCredentials
-        onUse={(demoEmail, demoPassword) => {
-          setEmail(demoEmail);
-          setPassword(demoPassword);
-          // Move focus to the submit control so the next thing the presenter
-          // does is press Enter, not hunt for the button.
-          formRef.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
-        }}
-      />
+      {showDemo && (
+        <DemoCredentials
+          onUse={(demoEmail, demoPassword) => {
+            setEmail(demoEmail);
+            setPassword(demoPassword);
+            // Move focus to the submit control so the next thing the presenter
+            // does is press Enter, not hunt for the button.
+            formRef.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

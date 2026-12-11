@@ -26,6 +26,7 @@ import { Button } from "@/components/ui";
 import {
   deletePromotion,
   savePromotion,
+  searchCatalogueProducts,
   setPromotionStatus,
   simulateCart,
 } from "@/lib/admin/actions";
@@ -37,12 +38,12 @@ import {
   type DescribeLookup,
 } from "@/lib/admin/describe";
 import { draftToValues } from "@/lib/admin/promotion-form";
-import { getPromotionEditor } from "@/lib/admin/queries";
+import { getPromotionEditor, isRowId } from "@/lib/admin/queries";
 import { formatDayTime, formatMonth } from "@/lib/admin/time";
 import type { PromotionDraft, SimulatorCatalogue } from "@/lib/admin/types";
 import type { PromotionType } from "@/db";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { formatStoredCents } from "@/lib/admin/status";
 
 /**
  * One promotion: what it does, what it has cost, and the form that changes it.
@@ -67,7 +68,7 @@ export default async function PromotionDetailPage({
 
   const { id } = await params;
   const promotionId = Number(id);
-  if (!Number.isInteger(promotionId) || promotionId <= 0) notFound();
+  if (!isRowId(promotionId)) notFound();
 
   const data = await getPromotionEditor(promotionId);
   if (data == null || data.promotion == null) notFound();
@@ -124,14 +125,14 @@ export default async function PromotionDetailPage({
         />
         <StatTile
           label="Given away"
-          value={formatCents(stats.givenAwayCents)}
+          value={formatStoredCents(stats.givenAwayCents)}
           accent
           hint="Sum of the discount rows written against real orders."
         />
         <StatTile
           label="Revenue it rode on"
-          value={formatCents(stats.attributedRevenueCents)}
-          hint="Total of the orders it appeared on, cancelled and refunded excluded."
+          value={formatStoredCents(stats.attributedRevenueCents)}
+          hint="Total of the paid orders it appeared on, less refunds."
         />
         <StatTile
           label="Cost of the offer"
@@ -146,6 +147,7 @@ export default async function PromotionDetailPage({
 
       <PromotionEditor
         action={savePromotion}
+        search={searchCatalogueProducts}
         promotionId={promotion.id}
         initialValues={draftToValues(data.draft)}
         lookup={data.lookup}
@@ -155,11 +157,12 @@ export default async function PromotionDetailPage({
       <div id="price-it" className="scroll-mt-[96px]" />
       <Section
         title="Price a basket through the real engine"
-        description="The basket below is pre-loaded with what this promotion is pointed at. Press Price it and the same code the checkout runs prices it line by line — every discount that fires, the recycling fee, HST, the lot. Change who is buying to see an audience rule take effect."
+        description="The basket below is pre-loaded with what this promotion is pointed at. Press Price it and the same code the checkout runs prices it line by line, at the price the storefront charges — every discount that fires, and HST. The tire recycling fee is collected in store, as it is for every online order, so it is not in this total. Change who is buying to see an audience rule take effect."
         className="mt-s-6"
       >
         <PromotionSimulator
           action={simulateCart}
+          search={searchCatalogueProducts}
           catalogue={data.catalogue}
           initialLines={starterBasket(data.draft, data.catalogue, data.lookup)}
           initialCodes={data.draft.couponCode}
@@ -187,7 +190,7 @@ export default async function PromotionDetailPage({
             {charted ? (
               <ChartFrame
                 title="Discount per month"
-                note={`${stats.redemptions} redemptions in total, ${formatCents(stats.givenAwayCents)} off.`}
+                note={`${stats.redemptions} redemptions in total, ${formatStoredCents(stats.givenAwayCents)} off.`}
               >
                 <ColumnChart
                   labels={data.monthly.map((month) => formatMonth(month.start))}
@@ -213,7 +216,11 @@ export default async function PromotionDetailPage({
 
           <Section
             title="Redemptions"
-            description="Every time this promotion came off a bill: which order, which customer, how much."
+            description={
+              data.stats.redemptions > data.redemptions.length
+                ? `The latest ${data.redemptions.length} of ${data.stats.redemptions} times this promotion came off a bill: which order, which customer, how much.`
+                : "Every time this promotion came off a bill: which order, which customer, how much."
+            }
             className="mt-s-5"
           >
             {data.redemptions.length === 0 ? (
@@ -262,7 +269,7 @@ export default async function PromotionDetailPage({
                         <TD mono muted={redemption.code == null}>
                           {redemption.code ?? "automatic"}
                         </TD>
-                        <MoneyTD>{`−${formatCents(redemption.amountCents)}`}</MoneyTD>
+                        <MoneyTD>{`−${formatStoredCents(redemption.amountCents)}`}</MoneyTD>
                       </TR>
                     ))}
                   </TBody>

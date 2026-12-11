@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { startTransition, useEffect, useRef, useState, ViewTransition, type KeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -118,7 +118,7 @@ export function TireFinder({
     }
     event.preventDefault();
     const next = TABS[nextIndex].value;
-    setTab(next);
+    startTransition(() => setTab(next));
     tabRefs.current[next]?.focus();
   }
 
@@ -174,7 +174,7 @@ export function TireFinder({
                 aria-selected={selected}
                 aria-controls={panelId(value)}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => setTab(value)}
+                onClick={() => startTransition(() => setTab(value))}
                 onKeyDown={(event) => handleTabKeyDown(event, value)}
                 className="group flex min-h-s-7 min-w-0 cursor-pointer"
               >
@@ -182,13 +182,17 @@ export function TireFinder({
                     Selected is a fill AND a 2px bar, never colour alone. */}
                 <span
                   className={cn(
-                    "flex w-full items-center justify-center border-b-2 px-s-2 text-center font-body text-body font-semibold chamfer-8 motion-safe:transition-colors @3xl:px-s-6",
-                    selected
-                      ? "border-torch bg-panel-2 text-chrome"
-                      : "border-transparent text-steel group-hover:text-chrome",
+                    "relative flex w-full items-center justify-center px-s-2 text-center font-body text-body font-semibold chamfer-8 motion-safe:transition-colors @3xl:px-s-6",
+                    selected ? "bg-panel-2 text-chrome" : "text-steel group-hover:text-chrome",
                   )}
                 >
                   {label}
+                  {/* The same 2px bar in every tab it visits: it slides across. */}
+                  {selected ? (
+                    <ViewTransition name="finder-tab-bar" share="tab-glide" default="none">
+                      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-torch" />
+                    </ViewTransition>
+                  ) : null}
                 </span>
               </button>
             );
@@ -200,7 +204,7 @@ export function TireFinder({
           id={panelId("vehicle")}
           aria-labelledby={tabId("vehicle")}
           hidden={tab !== "vehicle"}
-          className="mt-s-5"
+          className="rise mt-s-5"
         >
           <VehicleSearch
             tree={tree}
@@ -216,7 +220,7 @@ export function TireFinder({
           id={panelId("size")}
           aria-labelledby={tabId("size")}
           hidden={tab !== "size"}
-          className="mt-s-5"
+          className="rise mt-s-5"
         >
           <SizeSearch
             popularSizes={popularSizes}
@@ -231,7 +235,7 @@ export function TireFinder({
           id={panelId("type")}
           aria-labelledby={tabId("type")}
           hidden={tab !== "type"}
-          className="mt-s-5"
+          className="rise mt-s-5"
         >
           <div className="flex flex-col gap-s-5">
             <p className="max-w-[60ch] text-body text-steel">

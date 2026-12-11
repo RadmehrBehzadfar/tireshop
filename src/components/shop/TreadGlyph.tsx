@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -15,7 +15,7 @@ import { cn } from "@/lib/cn";
 export type TreadPattern = "winter" | "touring" | "allterrain";
 
 function Winter() {
-  const pitches = Array.from({ length: 11 }, (_, i) => i);
+  const pitches = Array.from({ length: 16 }, (_, i) => i - 4);
   return (
     <>
       {pitches.map((i) => {
@@ -37,20 +37,20 @@ function Touring() {
   return (
     <>
       {ribs.map((x) => (
-        <rect key={x} x={x} y={-4} width={22} height={208} fill="currentColor" />
+        <rect key={x} x={x} y={-64} width={22} height={276} fill="currentColor" />
       ))}
-      {Array.from({ length: 14 }, (_, i) => (
-        <rect key={`s${i}`} x={30} y={i * 15} width={22} height={4} fill="var(--color-panel-2)" />
+      {Array.from({ length: 19 }, (_, i) => (
+        <rect key={`s${i}`} x={30} y={(i - 4) * 15} width={22} height={4} fill="var(--color-panel-2)" />
       ))}
-      {Array.from({ length: 14 }, (_, i) => (
-        <rect key={`t${i}`} x={82} y={i * 15 + 7} width={22} height={4} fill="var(--color-panel-2)" />
+      {Array.from({ length: 19 }, (_, i) => (
+        <rect key={`t${i}`} x={82} y={(i - 4) * 15 + 7} width={22} height={4} fill="var(--color-panel-2)" />
       ))}
     </>
   );
 }
 
 function AllTerrain() {
-  const rows = Array.from({ length: 7 }, (_, i) => i);
+  const rows = Array.from({ length: 11 }, (_, i) => i - 4);
   return (
     <>
       {rows.map((i) => {
@@ -66,6 +66,9 @@ function AllTerrain() {
     </>
   );
 }
+
+/* How far each pattern moves before it repeats, in viewBox units. */
+const PITCH: Record<TreadPattern, number> = { winter: 20, touring: 15, allterrain: 30 };
 
 const RENDERERS: Record<TreadPattern, () => ReactElement> = {
   winter: Winter,
@@ -88,7 +91,9 @@ export function TreadGlyph({
         preserveAspectRatio="xMidYMid slice"
         className="h-full w-full text-edge"
       >
-        <Pattern />
+        <g className="tread-belt" style={{ "--pitch": PITCH[pattern] ?? 15 } as CSSProperties}>
+          <Pattern />
+        </g>
       </svg>
     </div>
   );

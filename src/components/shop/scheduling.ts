@@ -1,19 +1,40 @@
 /**
- * Appointment slots. Server-only.
+ * Appointment slots and storage racks. Server-only.
  *
  * Four bays, hourly starts, shop hours only, Sundays closed. A slot is
  * offerable while at least one bay is free at that exact start time — which is
- * also what the `appointments_bay_slot_unique` index enforces, so the booking
- * either lands in a real free bay or fails loudly rather than double-booking.
+ * also what the partial `appointments_bay_slot_live_unique` index enforces
+ * (cancelled bookings do not count), so a booking either lands in a real free
+ * bay or is refused rather than double-booking.
+ *
+ * ── WHAT CHECKOUT MAY BOOK (P-039) ──────────────────────────────────────────
+ * Only a slot this module would OFFER: open hours, on the hourly grid, past
+ * the lead time, inside the horizon, with a bay free. The form posts a bare
+ * number, so checkout re-derives the offer list and looks the number up in it
+ * (`offeredSlot`) instead of trusting it. An instant a millisecond off the
+ * grid would otherwise never collide with a booked hour, and four bays would
+ * hold any number of cars.
+ *
+ * ── ALLOCATING A BAY (P-019) ────────────────────────────────────────────────
+ * The bay is chosen INSIDE the order's transaction, by trying each bay with
+ * ON CONFLICT DO NOTHING against that index (`bookBay`). Two checkouts racing
+ * for the last bay at 10:00 queue on the index entry; the second finds it
+ * taken and tries the next, and with none left the order is refused. The
+ * references come from Postgres sequences, never from max()+1.
+ * ────────────────────────────────────────────────────────────────────────────
  *
  * Everything here is computed in America/Toronto. The stored timestamps are
  * unix ms, so the offset has to be resolved per date rather than assumed —
  * a slot booked in October is EDT and the same slot in December is EST.
  */
 
-import { and, eq, gte, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 
-import { appointments, db, storageContracts } from "@/db";
+import { appointments, db, firstRow, storageContracts, type Db, type Tx } from "@/db";
+import { appointmentReference, storageReference } from "@/lib/platform/references";
+
+/** Anything that can run a query: the database, or a transaction's handle. */
+type Executor = Db | Tx;
 
 export const TIMEZONE = "America/Toronto";
 export const BAY_COUNT = 4;
@@ -126,15 +147,22 @@ const TIME_LABEL = new Intl.DateTimeFormat("en-CA", {
 /** The shop will not take a booking for later today; the rack is already loaded. */
 const LEAD_TIME_MS = 20 * 60 * 60 * 1000;
 
+/** How far ahead the checkout offers slots, in days. Checkout validates against the same window. */
+export const BOOKING_HORIZON_DAYS = 14;
+
 /**
  * Bookable slots over the next `days` days, grouped by day, with the bays
  * already taken removed.
  */
-export async function availableSlots(days = 14, from: Date = new Date()): Promise<SlotDay[]> {
+export async function availableSlots(
+  days = BOOKING_HORIZON_DAYS,
+  from: Date = new Date(),
+  executor: Executor = db,
+): Promise<SlotDay[]> {
   const earliest = from.getTime() + LEAD_TIME_MS;
   const horizon = from.getTime() + days * 24 * 60 * 60 * 1000;
 
-  const booked = await db
+  const booked = await executor
     .select({ startsAt: appointments.startsAt, bay: appointments.bay })
     .from(appointments)
     .where(
@@ -188,14 +216,82 @@ export async function availableSlots(days = 14, from: Date = new Date()): Promis
   return result;
 }
 
-/** The lowest-numbered bay free at that instant, or null if the slot filled up. */
-export async function firstFreeBay(startsAt: number): Promise<number | null> {
-  const rows = await db
+/**
+ * The slot the form posted, if — and only if — it is one this module would
+ * offer right now with a bay free. Anything else (a past time, a closed hour,
+ * an instant off the hourly grid, a full slot, garbage) is null.
+ */
+export async function offeredSlot(
+  posted: unknown,
+  from: Date = new Date(),
+  executor: Executor = db,
+): Promise<Slot | null> {
+  const raw = typeof posted === "string" ? posted.trim() : "";
+  if (!/^\d{1,15}$/.test(raw)) return null;
+  const startsAt = Number(raw);
+  if (!Number.isSafeInteger(startsAt)) return null;
+  const days = await availableSlots(BOOKING_HORIZON_DAYS, from, executor);
+  for (const day of days) {
+    const slot = day.slots.find((candidate) => candidate.startsAt === startsAt);
+    if (slot) return slot.free > 0 ? slot : null;
+  }
+  return null;
+}
+
+/** The lowest-numbered bay free at that instant, or null if the slot filled up. A read only; `bookBay` allocates. */
+export async function firstFreeBay(startsAt: number, executor: Executor = db): Promise<number | null> {
+  const rows = await executor
     .select({ bay: appointments.bay })
     .from(appointments)
     .where(and(eq(appointments.startsAt, startsAt), ne(appointments.status, "cancelled")));
   const taken = new Set(rows.map((row) => row.bay));
   for (let bay = 1; bay <= BAY_COUNT; bay++) if (!taken.has(bay)) return bay;
+  return null;
+}
+
+/** The value of a reference sequence, drawn inside the caller's transaction. */
+async function nextSequenceValue(tx: Tx, sequence: "appointment_reference_seq" | "storage_reference_seq"): Promise<number> {
+  // A fixed identifier from the union above, never input: raw is safe here.
+  const row = firstRow<{ value: number | string }>(
+    await tx.execute(sql.raw(`select nextval('${sequence}') as "value"`)),
+  );
+  const value = Number(row?.value);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${sequence} returned no value.`);
+  return value;
+}
+
+/** The booking a checkout wants, minus the bay and reference this module assigns. */
+export type BayBooking = Omit<typeof appointments.$inferInsert, "id" | "bay" | "reference" | "status">;
+
+/**
+ * Books the lowest free bay at `startsAt`, inside the caller's transaction.
+ *
+ * Each bay is tried with ON CONFLICT DO NOTHING against the partial unique
+ * index on (bay, starts_at) for live bookings: a bay another transaction holds
+ * (committed, or still open — the insert waits for it) comes back empty and
+ * the next bay is tried. No error is raised, so the transaction stays usable.
+ * Returns null when every bay is taken; the caller refuses the order.
+ *
+ * The reference is drawn once, before the first try, so a busy bay does not
+ * burn sequence numbers.
+ */
+export async function bookBay(
+  tx: Tx,
+  booking: BayBooking,
+  now: number = Date.now(),
+): Promise<{ id: number; bay: number; reference: string } | null> {
+  const reference = appointmentReference(
+    await nextSequenceValue(tx, "appointment_reference_seq"),
+    torontoParts(now).year,
+  );
+  for (let bay = 1; bay <= BAY_COUNT; bay++) {
+    const [row] = await tx
+      .insert(appointments)
+      .values({ ...booking, bay, reference, status: "booked" })
+      .onConflictDoNothing()
+      .returning({ id: appointments.id });
+    if (row) return { id: row.id, bay, reference };
+  }
   return null;
 }
 
@@ -258,25 +354,58 @@ export function storageSeasonOptions(from: Date = new Date()): StorageSeasonOpti
   return options;
 }
 
-/**
- * Next free rack position, in the seed's own `B-14-03` scheme: block A–C,
- * rack 01–20, shelf 01–04.
- */
-export async function nextStorageBay(): Promise<string> {
-  const rows = await db
-    .select({ bay: storageContracts.bay, status: storageContracts.status })
-    .from(storageContracts);
-  const occupied = new Set(
-    rows.filter((row) => row.status === "active" || row.status === "awaiting_dropoff" || row.status === "ready_for_swap").map((row) => row.bay),
-  );
+/** The statuses that hold a physical rack position (STORAGE_OCCUPYING_STATUSES). */
+const RACK_HOLDING = ["awaiting_dropoff", "active", "ready_for_swap"] as const;
+
+/** Every position in the building, in the seed's `B-14-03` scheme: block A–C, rack 01–20, shelf 01–04. */
+function* rackPositions(): Generator<string> {
   for (const block of ["A", "B", "C"]) {
     for (let rack = 1; rack <= 20; rack++) {
       for (let shelf = 1; shelf <= 4; shelf++) {
-        const bay = `${block}-${String(rack).padStart(2, "0")}-${String(shelf).padStart(2, "0")}`;
-        if (!occupied.has(bay)) return bay;
+        yield `${block}-${String(rack).padStart(2, "0")}-${String(shelf).padStart(2, "0")}`;
       }
     }
   }
   // 240 positions is the whole building; overflow goes to the mezzanine list.
-  return `M-01-${String(occupied.size % 99).padStart(2, "0")}`;
+  for (let slot = 1; slot <= 99; slot++) yield `M-01-${String(slot).padStart(2, "0")}`;
+}
+
+/** Next free rack position. A read only; `bookStorageBay` allocates. */
+export async function nextStorageBay(executor: Executor = db): Promise<string | null> {
+  const rows = await executor
+    .select({ bay: storageContracts.bay })
+    .from(storageContracts)
+    .where(inArray(storageContracts.status, [...RACK_HOLDING]));
+  const occupied = new Set(rows.map((row) => row.bay));
+  for (const bay of rackPositions()) if (!occupied.has(bay)) return bay;
+  return null;
+}
+
+/** The contract a checkout wants, minus the rack position and reference this module assigns. */
+export type RackBooking = Omit<typeof storageContracts.$inferInsert, "id" | "bay" | "reference" | "status">;
+
+/**
+ * Writes an `awaiting_dropoff` storage contract on the first free rack
+ * position, inside the caller's transaction. The partial unique index on
+ * storage_contracts(bay) for rack-holding statuses decides: a position another
+ * checkout took a moment ago comes back empty from ON CONFLICT DO NOTHING and
+ * the next free one is read and tried. Null when the building is full.
+ */
+export async function bookStorageBay(
+  tx: Tx,
+  contract: RackBooking,
+  now: number = Date.now(),
+): Promise<{ id: number; bay: string; reference: string } | null> {
+  const reference = storageReference(await nextSequenceValue(tx, "storage_reference_seq"), torontoParts(now).year);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bay = await nextStorageBay(tx);
+    if (bay == null) return null;
+    const [row] = await tx
+      .insert(storageContracts)
+      .values({ ...contract, bay, reference, status: "awaiting_dropoff" })
+      .onConflictDoNothing()
+      .returning({ id: storageContracts.id });
+    if (row) return { id: row.id, bay, reference };
+  }
+  return null;
 }

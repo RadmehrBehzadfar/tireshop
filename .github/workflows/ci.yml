@@ -1,0 +1,60 @@
+# The gate every change passes before it can reach production.
+#
+# Runs on every push and pull request: install exactly what the lockfile
+# says, typecheck, lint (including the typed no-floating-promises gate in
+# eslint.config.mjs), the whole test suite, then a production build.
+#
+# Needs NO secrets. The tests run on an in-memory Postgres (PGlite, see
+# src/test/), and the build runs as a DEMO_MODE build, which builds its own
+# in-memory demo database and opens no real one. Nothing here can reach
+# Supabase, Kaissa or an email provider.
+#
+# Make "ci / verify" a required status check on the default branch (GitHub:
+# Settings -> Branches -> branch protection), and in Vercel turn on
+# "Wait for checks" so a red build is never promoted.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Node version is whatever package.json "engines" says, which is
+      # also what Vercel runs. One source, so CI cannot drift from production.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build (demo mode, no secrets)
+        run: npm run build
+        env:
+          DEMO_MODE: "1"

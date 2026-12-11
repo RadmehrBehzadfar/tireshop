@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ViewTransition } from "react";
+
+import { Odometer } from "@/components/motion/Odometer";
 
 import { Card, Chip, Rule, SpecBadge } from "@/components/ui";
 import { TireViewer } from "@/components/tire/TireViewer";
@@ -139,10 +142,7 @@ export default async function TireDetailPage({ params }: Params) {
               interactive
               className="chamfer-14"
             />
-            <div className="flex flex-wrap items-center justify-between gap-s-3 border-t border-edge px-s-5 py-s-3">
-              <p className="font-mono text-[11px] tracking-[0.18em] text-steel uppercase">
-                Drag to turn · wheel to zoom
-              </p>
+            <div className="flex flex-wrap items-center justify-end gap-s-3 border-t border-edge px-s-5 py-s-3">
               <p className="font-mono text-[11px] tracking-[0.18em] text-steel uppercase">
                 Tread programme{" "}
                 <span className="text-chrome">
@@ -226,11 +226,13 @@ export default async function TireDetailPage({ params }: Params) {
         <div className="flex flex-col gap-s-5 lg:sticky lg:top-[88px] lg:self-start">
           <div>
             <p className="font-mono text-mono-label text-steel uppercase">
-              {tire.brandName ?? "Fahrenheit"}
+              {tire.brandName}
               {tire.brandHouse ? " · House brand" : ""}
             </p>
             <h1 className="mt-s-2 font-display text-heading text-chrome lg:text-[34px] lg:leading-[36px]">
-              {tire.name}
+              <ViewTransition name={`tire-${tire.sku}`} share="tire-morph" default="none">
+                <span className="inline-block">{tire.name}</span>
+              </ViewTransition>
             </h1>
             <div className="mt-s-4 flex flex-wrap items-center gap-s-2">
               <SpecBadge label="Size" value={tire.sizeCode} chamfered />
@@ -242,9 +244,11 @@ export default async function TireDetailPage({ params }: Params) {
 
           <Card className="flex flex-col gap-s-4">
             <div className="flex flex-wrap items-baseline gap-x-s-3 gap-y-s-1">
-              <span className="font-mono text-[32px] leading-[34px] font-medium tracking-[0.01em] text-chrome">
-                {formatCents(priceCents)}
-              </span>
+              <Odometer
+                value={formatCents(priceCents)}
+                delay={200}
+                className="font-mono text-[32px] leading-[34px] font-medium tracking-[0.01em] text-chrome"
+              />
               {tire.compareAtCents != null && tire.compareAtCents > priceCents ? (
                 <span className="font-mono text-mono-spec text-steel line-through">
                   {formatCents(tire.compareAtCents)}

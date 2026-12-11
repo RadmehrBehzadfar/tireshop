@@ -72,7 +72,7 @@ export interface BuildTireOptions {
 }
 
 /**
- * A `THREE.Group` named `fahrenheit_225-65R17_<pattern>` (or `opts.name`),
+ * A `THREE.Group` named `bandb_225-65R17_<pattern>` (or `opts.name`),
  * standing upright with the tread resting on y=0, in real-world metres. Every
  * mesh and material is named for clean OBJ/GLB export. The caller owns it:
  * dispose the geometry, materials and generated canvas maps when replacing it.

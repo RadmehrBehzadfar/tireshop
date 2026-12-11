@@ -14,22 +14,29 @@
  * promotion writes.
  */
 
-import { requireRole, type SessionUser } from "@/lib/auth/session";
+import { requestClientIp, requireRole, type SessionUser } from "@/lib/auth/session";
 
 export type AdminActor = {
   user: SessionUser;
   /** Cost prices, margin and the promotions editor hang off this one flag. */
   isOwner: boolean;
+  /**
+   * The caller's IP from the platform's trusted headers, or null when none
+   * names it. recordAudit() writes it on every line, so a privileged action
+   * says where it came from without each caller having to pass it along.
+   * Optional so a hand-built actor in a test or a script still type-checks.
+   */
+  ip?: string | null;
 };
 
 /** Owner or staff. Anyone else is redirected by `requireRole`. */
 export async function adminActor(): Promise<AdminActor> {
   const user = await requireRole("owner", "staff");
-  return { user, isOwner: user.role === "owner" };
+  return { user, isOwner: user.role === "owner", ip: await requestClientIp() };
 }
 
 /** Owner only. Cost, margin and every promotion mutation go through this. */
 export async function ownerActor(): Promise<AdminActor> {
   const user = await requireRole("owner");
-  return { user, isOwner: true };
+  return { user, isOwner: true, ip: await requestClientIp() };
 }

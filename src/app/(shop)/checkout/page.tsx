@@ -3,7 +3,11 @@ import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
 
 import { Button, Card, SpecBadge } from "@/components/ui";
-import { CheckoutForm, type CheckoutDefaults } from "@/components/shop/CheckoutForm";
+import {
+  CheckoutForm,
+  type CheckoutCharges,
+  type CheckoutDefaults,
+} from "@/components/shop/CheckoutForm";
 import { KaissaNotice } from "@/components/shop/KaissaNotice";
 import { Container, PageHeader } from "@/components/shop/PageHeader";
 import { PriceSummary } from "@/components/shop/PriceSummary";
@@ -15,11 +19,14 @@ import {
 import { getSession } from "@/components/shop/integrations";
 import { availableSlots, storageSeasonOptions } from "@/components/shop/scheduling";
 import { db, users, vehicles } from "@/db";
-import { formatCents } from "@/lib/money";
+import { shopSettings } from "@/lib/kaissa/config";
+import { ecoFeeFor, formatCents, percentOfBps } from "@/lib/money";
+
+import { cartFingerprint, checkoutReadiness } from "./policy";
 
 export const metadata: Metadata = {
   title: "Checkout",
-  description: "Contact details, the vehicle and a slot in the bay. Demo checkout, no payment.",
+  description: "Contact details, the vehicle and a slot in the bay. Reserve online, pay at the counter.",
 };
 
 export default async function CheckoutPage() {
@@ -69,9 +76,44 @@ export default async function CheckoutPage() {
     );
   }
 
+  /* P-004: a deployment that cannot take an order says so here, before the
+     customer fills in a form placeOrder would refuse anyway. */
+  const readiness = checkoutReadiness();
+  if (!readiness.ok) {
+    return (
+      <Container className="pb-s-9">
+        <PageHeader
+          eyebrow="Checkout"
+          title="Ordering online is paused"
+          lede="Your cart is saved exactly as you left it."
+        />
+        <KaissaNotice title="Cannot take orders online right now" tone="attention" className="mt-s-6">
+          {readiness.message}
+        </KaissaNotice>
+        <div className="mt-s-6 flex flex-wrap gap-s-3">
+          <Button href="/cart" variant="secondary">
+            Back to the cart
+          </Button>
+        </div>
+      </Container>
+    );
+  }
+
   const session = await getSession();
   const appointmentType = appointmentTypeFor(cart.lines);
   const wantsStorage = needsStorageSeason(cart.lines);
+
+  /* The recycling fee and its HST are collected at the counter, so the total
+     payable is shown with and without them (P-023). */
+  const inStoreFeesCents =
+    ecoFeeFor(cart.tireCount) + percentOfBps(ecoFeeFor(cart.tireCount), shopSettings().taxRateBps);
+  const charges: CheckoutCharges = {
+    payInStore: !readiness.provider.holdsFunds,
+    orderTotalCents: cart.price.totalCents,
+    tireCount: cart.tireCount,
+    inStoreFeesCents,
+    totalWithFeesCents: cart.price.totalCents + inStoreFeesCents,
+  };
 
   const [slots, account, savedVehicle] = await Promise.all([
     appointmentType ? availableSlots(14) : Promise.resolve([]),
@@ -108,7 +150,11 @@ export default async function CheckoutPage() {
       <PageHeader
         eyebrow="Checkout"
         title="Book the work"
-        lede="Contact details, the car and a slot. We hold the bay the moment you place the order."
+        lede={
+          charges.payInStore
+            ? "Contact details, the car and a slot. We hold the bay the moment you place the order, and you pay at the counter."
+            : "Contact details, the car and a slot. We hold the bay the moment you place the order."
+        }
       />
 
       <div className="mt-s-6 grid gap-s-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-s-7">
@@ -139,6 +185,10 @@ export default async function CheckoutPage() {
             appointmentType={appointmentType}
             storageSeasons={wantsStorage ? storageSeasonOptions() : []}
             signedIn={Boolean(session)}
+            charges={charges}
+            seen={{ fingerprint: cartFingerprint(cart), totalCents: cart.price.totalCents }}
+            termsVersion={readiness.termsVersion}
+            pickup={cart.fulfilment === "pickup" && appointmentType == null}
           />
         </div>
 

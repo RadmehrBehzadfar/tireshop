@@ -8,7 +8,7 @@ import { getSession, landingPathFor, safeNextPath } from "@/lib/auth/session";
 export const metadata: Metadata = {
   title: "Create an account",
   description:
-    "Create a Fahrenheit Tire account to track orders, saved fitment and seasonal tire storage.",
+    "Create a BandB account to track orders, saved fitment and seasonal tire storage.",
   robots: { index: false, follow: false },
 };
 

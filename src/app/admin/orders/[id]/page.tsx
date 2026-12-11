@@ -2,6 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { NoteEditor } from "@/components/admin/NoteEditor";
+import {
+  OrderCancelForm,
+  OrderMarkPaidForm,
+  OrderRefundForm,
+  OrderReturnGoodsForm,
+  type OrderRestockLine,
+} from "@/components/admin/OrderMoneyForms";
 import { DataPoint, PageHeader, Section } from "@/components/admin/Shell";
 import { StatGrid, StatTile, formatBps } from "@/components/admin/Stat";
 import { StatusActions } from "@/components/admin/StatusActions";
@@ -25,37 +32,92 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { SpecBadge } from "@/components/ui";
-import { advanceOrderStatus, updateOrderNotes } from "@/lib/admin/actions";
-import { getOrderDetail, type KaissaOrderView } from "@/lib/admin/queries";
+import { cancelOrder, markOrderPaid, refundOrder, returnOrderGoods } from "@/lib/admin/money-actions";
+import { advanceOrderStatus, updateOrderNotes } from "@/lib/admin/order-actions";
+import { kaissaOwnsOrder } from "@/lib/admin/order-effects";
+import { getOrderMoney, type OrderPaymentRow } from "@/lib/admin/order-reads";
+import { getOrderDetail, isRowId, type KaissaOrderView } from "@/lib/admin/queries";
 import {
   APPOINTMENT_TYPE_LABELS,
+  counterCollection,
+  formatStoredCents,
   FULFILMENT_LABELS,
   ORDER_STATUS_LABELS,
-  ORDER_TRANSITIONS,
   ORDER_TRANSITION_VERBS,
+  ORDER_TRANSITIONS,
+  orderTransitionNeedsOwner,
+  orderWorkTransitions,
+  PAYMENT_STATUS_LABELS,
+  PAYMENT_STATUS_TONES,
+  paymentTaken,
   type StatusTone,
 } from "@/lib/admin/status";
 import { formatClock, formatDay, formatDayGap, formatDayTime } from "@/lib/admin/time";
-import type { OrderStatus } from "@/db";
+import type { OrderStatus, PaymentStatus } from "@/db/enums";
+import { requireRole } from "@/lib/auth/session";
+import { recordStaffAccess } from "@/lib/compliance/access-log";
 import { kaissaStatusLabel } from "@/lib/kaissa/status";
-import { ECO_FEE_CENTS_PER_TIRE, ecoFeeFor, formatCents } from "@/lib/money";
+import { ECO_FEE_CENTS_PER_TIRE, ecoFeeFor } from "@/lib/money";
 
 export default async function OrderDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
+  // getOrderDetail checks the role again; neither check relies on the other.
+  await requireRole("owner", "staff");
+
   const { id } = await params;
   const orderId = Number(id);
-  if (!Number.isInteger(orderId)) notFound();
+  // Out of `integer` range cannot name an order: a 404, not a database error.
+  if (!isRowId(orderId)) notFound();
 
   const detail = await getOrderDetail(orderId);
   if (detail == null) notFound();
 
   const { order, actor } = detail;
+  // P-089: a staff read of an order is itself recorded. Never throws.
+  await recordStaffAccess({ id: actor.user.id, email: actor.user.email, role: actor.user.role }, "order", order.id, {
+    ip: actor.ip ?? null,
+  });
+  const money = await getOrderMoney(order.id);
+
   const status = order.status as OrderStatus;
-  const transitions = ORDER_TRANSITIONS[status] ?? [];
+  const paymentStatus = order.paymentStatus as PaymentStatus;
+  /* The status buttons move the work only. Taking money, giving it back and
+     cancelling have forms of their own below; the first two are the owner's,
+     and so is cancelling once money has been taken. A staff session is not
+     offered those, and every action refuses them on the server too. */
+  const transitions = orderWorkTransitions(status);
   const primary = transitions[0];
+  // A pay-in-store reservation held back from Kaissa (never sent) is the website's to manage.
+  const kaissaOwned = kaissaOwnsOrder(detail.kaissa, order.paymentMethod);
+  const statusLocked =
+    kaissaOwned
+      ? "This order lives in Kaissa. Accept, fulfil, cancel and return it there — the website reads the status back, it never sets it."
+      : detail.kaissaUnknown
+        ? "Could not confirm whether Kaissa holds this order, so it cannot be changed from here right now. Reload the page; if this persists, check the database connection."
+        : undefined;
+
+  const closedOut = status === "cancelled" || status === "refunded";
+  const remainingCents = Math.max(order.totalCents - order.refundedCents, 0);
+  const taken = paymentTaken(order.paymentStatus);
+  const payableAtCounter =
+    statusLocked == null &&
+    !closedOut &&
+    !money.liveHold &&
+    (order.paymentStatus === "unpaid" || order.paymentStatus === "voided" || order.paymentStatus === "authorised");
+  const refundable = taken && remainingCents > 0 && !detail.kaissaUnknown;
+  const canCancel = statusLocked == null && (ORDER_TRANSITIONS[status] ?? []).includes("cancelled");
+  const cancelNeedsOwner = orderTransitionNeedsOwner("cancelled", order.paymentStatus);
+  const restockLines: OrderRestockLine[] = money.restock.map((line) => ({
+    lineId: line.lineId,
+    sku: line.sku,
+    name: line.name,
+    qty: line.qty,
+    restockable: line.restockable,
+  }));
+  const neverStarted = status === "pending" || status === "paid" || status === "scheduled";
 
   /* Web orders carry eco_fee_cents 0 by client decision: the Ontario tire
      recycling fee is taken at the counter, not online. The bill below says so
@@ -80,10 +142,10 @@ export default async function OrderDetailPage({
       />
 
       <StatGrid columns={4} className="mb-s-5">
-        <StatTile label="Total charged" value={formatCents(order.totalCents)} accent />
+        <StatTile label="Total charged" value={formatStoredCents(order.totalCents)} accent />
         <StatTile
           label="Discount given"
-          value={order.discountTotalCents === 0 ? "—" : `−${formatCents(order.discountTotalCents)}`}
+          value={order.discountTotalCents === 0 ? "—" : `−${formatStoredCents(order.discountTotalCents)}`}
           hint={
             order.discountTotalCents === 0
               ? "Nothing came off this one."
@@ -98,14 +160,18 @@ export default async function OrderDetailPage({
         {detail.cost ? (
           <StatTile
             label="Margin on goods"
-            value={formatCents(detail.cost.marginCents)}
-            hint={`${formatBps(detail.cost.marginBps)} · cost ${formatCents(detail.cost.costCents)}`}
+            value={formatStoredCents(detail.cost.marginCents)}
+            hint={`${formatBps(detail.cost.marginBps)} · cost ${formatStoredCents(detail.cost.costCents)}`}
           />
         ) : (
           <StatTile
             label="Payment"
-            value={order.paymentLast4 == null ? "Unpaid" : `•••• ${order.paymentLast4}`}
-            hint={order.paymentMethod ?? "No payment recorded yet."}
+            value={PAYMENT_STATUS_LABELS[paymentStatus] ?? order.paymentStatus}
+            hint={
+              order.paymentLast4 != null
+                ? `•••• ${order.paymentLast4}`
+                : (order.paymentMethod ?? "No payment recorded yet.")
+            }
           />
         )}
       </StatGrid>
@@ -151,21 +217,21 @@ export default async function OrderDetailPage({
                       <TD align="right" mono>
                         {line.qty}
                       </TD>
-                      <MoneyTD muted>{formatCents(line.unitPriceCents)}</MoneyTD>
-                      <MoneyTD muted>{formatCents(line.lineSubtotalCents)}</MoneyTD>
+                      <MoneyTD muted>{formatStoredCents(line.unitPriceCents)}</MoneyTD>
+                      <MoneyTD muted>{formatStoredCents(line.lineSubtotalCents)}</MoneyTD>
                       <MoneyTD muted={line.lineDiscountCents === 0}>
                         {line.lineDiscountCents === 0
                           ? "—"
-                          : `−${formatCents(line.lineDiscountCents)}`}
+                          : `−${formatStoredCents(line.lineDiscountCents)}`}
                       </MoneyTD>
                       {actor.isOwner && (
                         <MoneyTD muted>
                           {line.unitCostCents == null
                             ? "—"
-                            : formatCents(line.unitCostCents * line.qty)}
+                            : formatStoredCents(line.unitCostCents * line.qty)}
                         </MoneyTD>
                       )}
-                      <MoneyTD>{formatCents(line.lineTotalCents)}</MoneyTD>
+                      <MoneyTD>{formatStoredCents(line.lineTotalCents)}</MoneyTD>
                     </TR>
                   ))}
                 </TBody>
@@ -176,7 +242,7 @@ export default async function OrderDetailPage({
           <Section title="The bill" className="mt-s-5">
             <div className="chamfer-14 border border-edge bg-panel p-s-5">
               <dl className="flex flex-col gap-s-3">
-                <BillRow label="Subtotal, before discount" value={formatCents(order.subtotalCents)} />
+                <BillRow label="Subtotal, before discount" value={formatStoredCents(order.subtotalCents)} />
                 {detail.discounts.map((discount) => (
                   <BillRow
                     key={discount.id}
@@ -200,24 +266,24 @@ export default async function OrderDetailPage({
                         )}
                       </>
                     }
-                    value={`−${formatCents(discount.amountCents)}`}
+                    value={`−${formatStoredCents(discount.amountCents)}`}
                     tone="confirm"
                   />
                 ))}
                 {order.ecoFeeCents > 0 ? (
                   <BillRow
                     label="Tire recycling fee"
-                    value={formatCents(order.ecoFeeCents)}
+                    value={formatStoredCents(order.ecoFeeCents)}
                     hint="Charged per tire, itself taxable."
                   />
                 ) : ecoFeeToCollectCents > 0 ? (
                   <BillRow
                     label="Tire recycling fee — to collect in store"
-                    value={formatCents(ecoFeeToCollectCents)}
+                    value={formatStoredCents(ecoFeeToCollectCents)}
                     hint={
                       <>
                         <span className="font-mono text-chrome">
-                          {tireCount} × {formatCents(ECO_FEE_CENTS_PER_TIRE)}
+                          {tireCount} × {formatStoredCents(ECO_FEE_CENTS_PER_TIRE)}
                         </span>{" "}
                         plus HST. It is not in the total below and was not charged online — take
                         it at the counter.
@@ -226,22 +292,60 @@ export default async function OrderDetailPage({
                     tone="collect"
                   />
                 ) : null}
-                <BillRow label="HST 13%" value={formatCents(order.taxCents)} />
-                <BillRow label="Total" value={formatCents(order.totalCents)} emphasis />
+                <BillRow label="HST 13%" value={formatStoredCents(order.taxCents)} />
+                <BillRow label="Total" value={formatStoredCents(order.totalCents)} emphasis />
+                {detail.refunds.map((refund) => (
+                  <BillRow
+                    key={`refund-${refund.id}`}
+                    label={`Refund · ${refund.method.replace(/_/g, " ")} · ${formatDay(refund.createdAt)}`}
+                    hint={`${refund.reason}${refund.restocked ? " · tires restocked" : ""}${
+                      refund.recordedByEmail == null ? "" : ` · ${refund.recordedByEmail}`
+                    }`}
+                    value={`−${formatStoredCents(refund.amountCents)}`}
+                  />
+                ))}
+                {order.refundedCents > 0 && (
+                  <BillRow
+                    label="Kept after refunds"
+                    value={formatStoredCents(order.totalCents - order.refundedCents)}
+                    emphasis
+                  />
+                )}
               </dl>
+              <p className="mt-s-4 border-t border-edge pt-s-3 text-small text-steel">
+                Payment:{" "}
+                <span className="font-mono text-chrome">
+                  {PAYMENT_STATUS_LABELS[paymentStatus] ?? order.paymentStatus}
+                </span>
+                {order.paymentMethod != null && ` · ${order.paymentMethod.replace(/_/g, " ")}`}
+                {order.paidAt != null && ` · ${formatDayTime(order.paidAt)}`}
+              </p>
 
               {order.installationCents > 0 && (
                 <p className="mt-s-4 border-t border-edge pt-s-3 text-small text-steel">
-                  {formatCents(order.installationCents)} of the subtotal is installation labour.
+                  {formatStoredCents(order.installationCents)} of the subtotal is installation labour.
                   It is a breakout of what is already in the lines above, not an extra charge.
                 </p>
               )}
             </div>
           </Section>
 
-          <Section title="Counter note" className="mt-s-5">
+          {order.notes != null && (
+            <Section title="Customer's note" className="mt-s-5">
+              <div className="chamfer-14 border border-edge bg-panel p-s-5">
+                {/* What the customer typed at checkout. Theirs, so it is not editable here. */}
+                <p className="whitespace-pre-wrap break-words text-small text-chrome">{order.notes}</p>
+              </div>
+            </Section>
+          )}
+
+          <Section
+            title="Internal note"
+            description="Internal: not shown on the customer's pages. A customer who downloads their data or asks for it will see it. Their own checkout note is above, unchanged."
+            className="mt-s-5"
+          >
             <div className="chamfer-14 border border-edge bg-panel p-s-5">
-              <NoteEditor action={updateOrderNotes} orderId={order.id} notes={order.notes} />
+              <NoteEditor action={updateOrderNotes} orderId={order.id} notes={order.staffNote} />
             </div>
           </Section>
 
@@ -293,23 +397,136 @@ export default async function OrderDetailPage({
                 value: next,
                 label: ORDER_TRANSITION_VERBS[next],
               }))}
-              emptyMessage={`${ORDER_STATUS_LABELS[status]} is the end of the road for this order.`}
-              disabledReason={
-                detail.kaissa == null
-                  ? undefined
-                  : "This order lives in Kaissa. Accept, fulfil, cancel and return it there — the website reads the status back, it never sets it."
+              emptyMessage={
+                closedOut
+                  ? `${ORDER_STATUS_LABELS[status]} is the end of the road for this order.`
+                  : status === "fulfilled"
+                    ? "The work is done. A return is recorded as a refund below."
+                    : "Nothing left to move here."
               }
+              disabledReason={statusLocked}
             />
-            {detail.kaissa == null &&
-              (status === "paid" || status === "scheduled" || status === "in_service") && (
-                <p className="mt-s-4 text-small text-steel">
-                  Cancelling or refunding puts the tires back on the shelf and writes the return
-                  into the inventory ledger.
-                </p>
-              )}
+            {statusLocked == null && !closedOut && !taken && order.paymentStatus !== "authorised" && (
+              <p className="mt-s-4 text-small text-steel">
+                Not paid yet. The work can go ahead; the money is still owed until it is taken at the counter.
+              </p>
+            )}
           </Panel>
 
-          {detail.kaissa != null && <KaissaOrderPanel kaissa={detail.kaissa} />}
+          <Panel title="Money">
+            <div className="flex flex-col gap-s-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-s-3">
+                <StatusPill
+                  label={PAYMENT_STATUS_LABELS[paymentStatus] ?? order.paymentStatus}
+                  tone={PAYMENT_STATUS_TONES[paymentStatus] ?? "neutral"}
+                />
+                <span className="font-mono text-mono-spec text-chrome">
+                  {taken
+                    ? `${formatStoredCents(remainingCents)} kept`
+                    : closedOut
+                      ? "Nothing owed"
+                      : `${formatStoredCents(order.totalCents)} owed`}
+                </span>
+              </div>
+
+              <PaymentHistory payments={money.payments} />
+
+              {kaissaOwned ? (
+                <p className="text-small text-steel">
+                  Kaissa holds this order: money taken at the Kaissa till is recorded and refunded there.
+                  Only money this website took can be refunded here.
+                </p>
+              ) : (
+                detail.kaissa != null && (
+                  <p className="text-small text-steel">
+                    A pay-in-store reservation, held back from Kaissa and never sent. It is managed here; write the
+                    sale up at the Kaissa till as well when the customer pays.
+                  </p>
+                )
+              )}
+
+              {actor.isOwner ? (
+                <>
+                  {payableAtCounter && (
+                    <div className="border-t border-edge pt-s-4">
+                      <OrderMarkPaidForm
+                        action={markOrderPaid}
+                        orderId={order.id}
+                        collection={counterCollection(order.totalCents, order.ecoFeeCents, tireCount)}
+                      />
+                    </div>
+                  )}
+                  {money.liveHold && !closedOut && (
+                    <p className="border-t border-edge pt-s-4 text-small text-steel">
+                      A card hold is still live on this order. It is captured or released by the order flow; it
+                      cannot also be paid at the counter.
+                    </p>
+                  )}
+                  {refundable && (
+                    <div className="border-t border-edge pt-s-4">
+                      <p className="mb-s-3 font-mono text-mono-label uppercase text-steel">Refund</p>
+                      <OrderRefundForm
+                        action={refundOrder}
+                        orderId={order.id}
+                        remainingCents={remainingCents}
+                        restock={kaissaOwned ? [] : restockLines}
+                        fitted={money.fitted}
+                        restockDefault={false}
+                        restockHint={
+                          status === "fulfilled" || status === "in_service"
+                            ? "Only tires that came back unfitted go back on sale. A fitted tire stays off the shelf, refund or not."
+                            : "Enter the tires physically returned to the rack, if any. A price adjustment restocks nothing."
+                        }
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                (payableAtCounter || refundable) && (
+                  <p className="border-t border-edge pt-s-4 text-small text-steel">
+                    Taking payment and refunds are the owner&rsquo;s to record. Take the money at the till and
+                    ask the owner to mark it here.
+                  </p>
+                )
+              )}
+            </div>
+          </Panel>
+
+          {actor.isOwner &&
+            closedOut &&
+            !kaissaOwned &&
+            !money.fitted &&
+            restockLines.some((line) => line.restockable > 0) && (
+              <Panel title="Return goods to stock">
+                <OrderReturnGoodsForm action={returnOrderGoods} orderId={order.id} restock={restockLines} />
+              </Panel>
+            )}
+
+          {canCancel && (
+            <Panel title="Cancel">
+              {cancelNeedsOwner && !actor.isOwner ? (
+                <p className="text-small text-steel">
+                  Money has been taken on this order, so cancelling it is the owner&rsquo;s call.
+                </p>
+              ) : (
+                <OrderCancelForm
+                  action={cancelOrder}
+                  orderId={order.id}
+                  restock={restockLines}
+                  fitted={money.fitted}
+                  restockDefault={neverStarted}
+                  restockHint={
+                    neverStarted
+                      ? "Tires that never left the shop go back on sale. Set anything already fitted to 0."
+                      : "This order is in service: restock only tires that never went on the car."
+                  }
+                  refundableCents={actor.isOwner && taken ? remainingCents : null}
+                />
+              )}
+            </Panel>
+          )}
+
+          {detail.kaissa != null && <KaissaOrderPanel kaissa={detail.kaissa} owned={kaissaOwned} />}
 
           <Panel title="Customer">
             {detail.customer == null ? (
@@ -337,7 +554,7 @@ export default async function OrderDetailPage({
                 )}
                 <DataPoint
                   label="History"
-                  value={`${detail.customer.orderCount} orders · ${formatCents(detail.customer.lifetimeCents)}`}
+                  value={`${detail.customer.orderCount} orders · ${formatStoredCents(detail.customer.lifetimeCents)}`}
                   mono
                 />
                 {detail.customer.accountType === "trade" && (
@@ -439,6 +656,15 @@ export default async function OrderDetailPage({
           <Panel title="Record">
             <div className="flex flex-col gap-s-3">
               <DataPoint label="Placed" value={formatDayTime(order.placedAt)} mono />
+              <DataPoint
+                label="Payment"
+                value={
+                  <StatusPill
+                    label={PAYMENT_STATUS_LABELS[paymentStatus] ?? order.paymentStatus}
+                    tone={PAYMENT_STATUS_TONES[paymentStatus] ?? "neutral"}
+                  />
+                }
+              />
               {order.paidAt != null && (
                 <DataPoint label="Paid" value={formatDayTime(order.paidAt)} mono />
               )}
@@ -448,7 +674,13 @@ export default async function OrderDetailPage({
               {order.cancelledAt != null && (
                 <DataPoint label="Closed out" value={formatDayTime(order.cancelledAt)} mono />
               )}
-              <DataPoint label="POS sync" value={order.syncState} mono />
+              {order.personalDataErasedAt != null && (
+                <DataPoint
+                  label="Contact details erased"
+                  value={formatDayTime(order.personalDataErasedAt)}
+                  mono
+                />
+              )}
             </div>
           </Panel>
         </div>
@@ -506,7 +738,7 @@ const KAISSA_TONE: Record<"neutral" | "confirm" | "attention", StatusTone> = {
   attention: "attention",
 };
 
-function KaissaOrderPanel({ kaissa }: { kaissa: KaissaOrderView }) {
+function KaissaOrderPanel({ kaissa, owned }: { kaissa: KaissaOrderView; owned: boolean }) {
   const status = kaissa.kaissaStatus == null ? null : kaissaStatusLabel(kaissa.kaissaStatus);
   const errors = kaissa.exceptions.filter((entry) => entry.severity === "error");
 
@@ -538,7 +770,7 @@ function KaissaOrderPanel({ kaissa }: { kaissa: KaissaOrderView }) {
             value={
               <>
                 <span className="font-mono text-mono-spec">
-                  {formatCents(kaissa.payment.amountCents)}
+                  {formatStoredCents(kaissa.payment.amountCents)}
                 </span>
                 <span className="mt-s-1 block font-mono text-[11px] text-steel">
                   {kaissa.payment.reference}
@@ -601,10 +833,48 @@ function KaissaOrderPanel({ kaissa }: { kaissa: KaissaOrderView }) {
         )}
 
         <p className="border-t border-edge pt-s-3 text-small text-steel">
-          Status changes happen in Kaissa. This page reads it back; it cannot set it.
+          {owned
+            ? "Status changes happen in Kaissa. This page reads it back; it cannot set it."
+            : "Held back on purpose: a pay-in-store reservation is never sent to Kaissa, so this page manages its status."}
         </p>
       </div>
     </Panel>
+  );
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  in_store: "At the counter",
+  simulated: "Card (test)",
+  stripe: "Card",
+};
+
+/** Every payment row on the order, oldest first: what was held, taken, released or given back. */
+function PaymentHistory({ payments }: { payments: OrderPaymentRow[] }) {
+  if (payments.length === 0) {
+    return <p className="text-small text-steel">No payment recorded against this order yet.</p>;
+  }
+  return (
+    <ol className="flex flex-col gap-s-3">
+      {payments.map((payment) => (
+        <li key={payment.id} className="border-t border-edge pt-s-3 first:border-t-0 first:pt-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-s-3">
+            <span className="text-small text-chrome">{PROVIDER_LABELS[payment.provider] ?? payment.provider}</span>
+            <span className="font-mono text-[13px] text-chrome">{formatStoredCents(payment.amountCents)}</span>
+          </div>
+          <div className="mt-s-1 flex flex-wrap items-center gap-s-2">
+            <StatusPill
+              label={PAYMENT_STATE_LABELS[payment.state] ?? payment.state}
+              tone={PAYMENT_STATE_TONES[payment.state] ?? "neutral"}
+            />
+            <span className="font-mono text-[11px] text-steel">
+              {formatDayTime(payment.capturedAt ?? payment.voidedAt ?? payment.authorisedAt ?? payment.createdAt)}
+            </span>
+          </div>
+          <p className="mt-s-1 break-all font-mono text-[11px] text-steel">{payment.reference}</p>
+          {payment.voidReason != null && <p className="mt-s-1 text-small text-steel">{payment.voidReason}</p>}
+        </li>
+      ))}
+    </ol>
   );
 }
 

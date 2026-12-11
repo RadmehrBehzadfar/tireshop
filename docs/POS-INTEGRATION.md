@@ -1,4 +1,9 @@
-# POS integration
+# POS integration (historical)
+
+> **Removed.** The inbound `/api/pos/v1` API described below was deleted from the code
+> during the move to Postgres: Kaissa never calls the website, so the routes were unused and
+> only a risk. This document is kept as a record of the design. The live integration is
+> `docs/KAISSA_STOREFRONT_INTEGRATION.md` and `src/lib/kaissa/**`.
 
 Fahrenheit Tire — point-of-sale boundary, API `v1`.
 

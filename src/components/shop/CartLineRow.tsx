@@ -66,7 +66,7 @@ export function CartLineRow({
 
       <div className="min-w-0 flex-1">
         <p className="font-mono text-mono-label text-steel uppercase">
-          {isTire ? (line.brandName ?? "Fahrenheit") : categoryLabel(line.category)}
+          {isTire ? line.brandName : categoryLabel(line.category)}
         </p>
         <h3 className="mt-s-1 text-subhead text-chrome">
           {isTire ? (

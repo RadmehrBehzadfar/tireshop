@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { Kinetic } from "@/components/motion/Kinetic";
 import { Rule } from "@/components/ui";
 import { cn } from "@/lib/cn";
 
@@ -61,19 +62,32 @@ export function PageHeader({
         )}
       >
         <div>
-          <p className="font-mono text-mono-label text-torch uppercase">{eyebrow}</p>
-          <h1
-            className={cn(
-              "font-display text-chrome",
-              compact ? "mt-s-2 text-heading sm:mt-s-3 sm:text-display-l" : "mt-s-3 text-display-l",
-            )}
-          >
-            {title}
-          </h1>
+          <Kinetic mode="chars" as="p" text={eyebrow} className="font-mono text-mono-label text-torch uppercase" />
+          {typeof title === "string" ? (
+            <Kinetic
+              mode="words"
+              as="h1"
+              text={title}
+              delay={100}
+              className={cn(
+                "font-display text-chrome",
+                compact ? "mt-s-2 text-heading sm:mt-s-3 sm:text-display-l" : "mt-s-3 text-display-l",
+              )}
+            />
+          ) : (
+            <h1
+              className={cn(
+                "rise font-display text-chrome",
+                compact ? "mt-s-2 text-heading sm:mt-s-3 sm:text-display-l" : "mt-s-3 text-display-l",
+              )}
+            >
+              {title}
+            </h1>
+          )}
           {lede ? (
             <p
               className={cn(
-                "max-w-[64ch] text-body text-steel",
+                "rise max-w-[64ch] text-body text-steel [--k-delay:320ms]",
                 /* Clamped, not hidden: on the catalogue the lede is the plain
                    explanation of the category, which is the one thing a
                    non-expert needs. Five lines covers every category summary;
@@ -110,11 +124,15 @@ export function SectionHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[40px_minmax(0,1fr)] gap-s-4 border-t border-edge pt-s-4 lg:grid-cols-[52px_minmax(0,1fr)]">
-      <span className="pt-[7px] font-mono text-[12px] tracking-[0.08em] text-torch">{index}</span>
+    <div data-rv-block className="line-draw grid grid-cols-[40px_minmax(0,1fr)] gap-s-4 border-t border-edge pt-s-4 lg:grid-cols-[52px_minmax(0,1fr)]">
+      <Kinetic mode="chars" text={index} className="pt-[7px] font-mono text-[12px] tracking-[0.08em] text-torch" />
       <div className="flex flex-wrap items-end justify-between gap-s-4">
         <div>
-          <h2 className="font-display text-heading text-chrome">{title}</h2>
+          {typeof title === "string" ? (
+            <Kinetic mode="words" as="h2" text={title} className="font-display text-heading text-chrome" />
+          ) : (
+            <h2 className="font-display text-heading text-chrome">{title}</h2>
+          )}
           {description ? (
             <p className="mt-s-2 max-w-[64ch] text-body text-steel">{description}</p>
           ) : null}

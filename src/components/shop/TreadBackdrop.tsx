@@ -85,7 +85,7 @@ export function TreadBackdrop({
              is nearly in view. */
           loading={anchor === "hero" ? "eager" : "lazy"}
           fetchPriority="low"
-          className={cn("absolute inset-0 h-full w-full object-cover", place.origin)}
+          className={cn("parallax absolute inset-0 h-full w-full object-cover", place.origin)}
           style={{
             opacity: place.opacity,
             maskImage: place.mask,

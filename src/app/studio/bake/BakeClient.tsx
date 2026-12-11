@@ -199,7 +199,7 @@ function faceRulesFor(family: string): CSSFontFaceRule[] {
    and points a CSS variable at it. tire-model.js draws the moulded sidewall
    lettering onto a canvas using the literal names, and a canvas cannot read a
    CSS variable — so the same faces are re-registered under the literal names
-   here. Skip this and FAHRENHEIT and 225/65R17 come out in a system fallback. */
+   here. Skip this and BANDB and 225/65R17 come out in a system fallback. */
 async function ensureCanvasFonts(): Promise<string[]> {
   const warnings: string[] = [];
   const root = getComputedStyle(document.documentElement);
@@ -709,7 +709,7 @@ export function BakeClient({ spec }: { spec: TireSpec }) {
             sizeText: `${sizeCode(spec.size)}  ${loadSpeedCode(spec.size)}`,
             markLine: sidewallMarkLine(spec),
           },
-          name: `fahrenheit_${sizeSlug(spec.size)}_${spec.sku}`,
+          name: `bandb_${sizeSlug(spec.size)}_${spec.sku}`,
         }),
       );
       root.traverse((o) => {

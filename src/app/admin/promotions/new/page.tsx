@@ -4,7 +4,7 @@ import { PromotionEditor } from "@/components/admin/PromotionEditor";
 import { PromotionSimulator } from "@/components/admin/PromotionSimulator";
 import { Footnote, PageHeader, Section } from "@/components/admin/Shell";
 import { Button } from "@/components/ui";
-import { savePromotion, simulateCart } from "@/lib/admin/actions";
+import { savePromotion, searchCatalogueProducts, simulateCart } from "@/lib/admin/actions";
 import { draftToValues } from "@/lib/admin/promotion-form";
 import { getPromotionEditor } from "@/lib/admin/queries";
 import type { SimulatorCatalogue } from "@/lib/admin/types";
@@ -43,6 +43,7 @@ export default async function NewPromotionPage() {
 
       <PromotionEditor
         action={savePromotion}
+        search={searchCatalogueProducts}
         promotionId={null}
         initialValues={draftToValues(data.draft)}
         lookup={data.lookup}
@@ -51,11 +52,12 @@ export default async function NewPromotionPage() {
 
       <Section
         title="Price a basket through the real engine"
-        description="This runs the same pricing code the checkout runs — same lines, same audience rules, same HST. It prices against the promotions that are live right now; the one above is not among them until you save it."
+        description="This runs the same pricing code the checkout runs — same lines, same storefront prices, same audience rules, same HST, and the recycling fee left for the counter exactly as online orders leave it. It prices against the promotions that are live right now; the one above is not among them until you save it."
         className="mt-s-6"
       >
         <PromotionSimulator
           action={simulateCart}
+          search={searchCatalogueProducts}
           catalogue={data.catalogue}
           initialLines={starterBasket(data.catalogue)}
           title="Price a basket"

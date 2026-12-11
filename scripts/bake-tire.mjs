@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fahrenheit Tire — bake a tire spec to a GLB and transparent stills.
+ * BandB — bake a tire spec to a GLB and transparent stills.
  *
  *   node scripts/bake-tire.mjs --sku example-winter
  *   node scripts/bake-tire.mjs --spec ./some-tire.json --port 3001
@@ -300,7 +300,7 @@ async function writeOutputs(outDir, sku, { meta, stills, glb }, keepStale) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  console.log(label("Fahrenheit Tire · bake"));
+  console.log(label("BandB · bake"));
 
   const { sku, result, problems } = await bake(opts);
   const outDir = path.join(opts.out, sku);

@@ -1,7 +1,11 @@
 import Link from "next/link";
 
-import { Button, Card, Chip, Panel, Rule, SpecBadge } from "@/components/ui";
-import { TireViewer } from "@/components/tire/TireViewer";
+import { Button, Card, Chip, Rule, SpecBadge } from "@/components/ui";
+import { ChangeoverScene } from "@/components/motion/ChangeoverScene";
+import { Kinetic, ScrubText } from "@/components/motion/Kinetic";
+import { Odometer } from "@/components/motion/Odometer";
+import { Ticker } from "@/components/motion/Ticker";
+import { TireJourney } from "@/components/motion/TireJourney";
 import { loadServices, loadTires } from "@/components/shop/catalogue";
 import { loadCategorySummaries, loadPopularSizes } from "@/components/shop/category-summaries";
 import { loadFitmentTree } from "@/components/shop/fitment";
@@ -10,10 +14,12 @@ import { categoryLabel } from "@/components/shop/format";
 import { PromoBadge } from "@/components/shop/PromoBadge";
 import { HOURS, SHOP } from "@/components/shop/shop-info";
 import { TreadBackdrop } from "@/components/shop/TreadBackdrop";
+import { TreadGlyph, type TreadPattern } from "@/components/shop/TreadGlyph";
+import { cn } from "@/lib/cn";
 import { formatCents } from "@/lib/money";
 
 export const metadata = {
-  title: "Fahrenheit Tire — Order online. We install. We store. We swap every season.",
+  title: "BandB — Order online. We install. We store. We swap every season.",
   description:
     "Seasonal tire storage, installation and tire sales in Markham and across the GTA since 2007. Order online, we fit them, and we keep your off-season set racked.",
 };
@@ -50,31 +56,43 @@ export default async function HomePage() {
 
   return (
     <>
+      {/* The one tire on this page. It is positioned by scroll, so it is not
+          inside any section; the hero and the changeover only mark where it
+          stands. See src/components/motion/TireJourney.tsx. */}
+      <TireJourney />
+
       {/* ─────────────────────────────────────────────────────────── hero ── */}
-      {/* `isolate`, not `overflow-hidden`: the backdrop clips itself, and
-          clipping here would kill the tire panel's sticky. */}
-      <section className="relative isolate border-b border-edge">
+      {/* Above the tire's layer, and transparent to the pointer except where
+          there is something to press: the tire passes behind the type, and the
+          empty slot lets a drag through to it. `overflow-x-clip`, not hidden:
+          clip does not make a scroll container, so the slot's sticky survives. */}
+      <section data-rv-off className="pointer-events-none relative isolate z-[31] overflow-x-clip border-b border-edge">
         {/* Summer tread under the hero, against the winter tire on the rig —
             the two halves of a changeover, which is what the shop sells. */}
         <TreadBackdrop tread="touring" anchor="hero" />
 
         <div className="mx-auto grid max-w-[1400px] items-start gap-s-7 px-s-4 py-s-7 md:px-s-7 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-s-8 lg:py-s-8">
-          <div className="flex min-w-0 flex-col items-stretch gap-s-5">
-            <p className="font-mono text-mono-label text-torch uppercase">
-              {SHOP.city}, Ontario · Established {SHOP.established}
-            </p>
+          <div className="pointer-events-auto flex min-w-0 flex-col items-stretch gap-s-5">
+            <Kinetic
+              mode="chars"
+              as="p"
+              text={`${SHOP.city}, Ontario · Established ${SHOP.established}`}
+              className="font-mono text-mono-label text-torch uppercase"
+            />
 
-            <h1 className="text-display-xl font-display text-chrome">
-              You never
-              <br />
-              carry a tire
-              <br />
-              again
-            </h1>
+            {/* Each line is one run of type, wide enough to pass in front of the
+                tire on a desktop rather than wrap short of it. */}
+            <Kinetic
+              mode="lines"
+              as="h1"
+              delay={120}
+              lines={["You never", "carry a tire", "again"]}
+              className="text-display-xl font-display text-chrome lg:w-max"
+            />
 
-            <Rule kind="accent" />
+            <Rule kind="accent" className="rule-draw" style={{ "--k-delay": "700ms" } as React.CSSProperties} />
 
-            <p className="max-w-[46ch] text-body text-steel">
+            <p className="rise max-w-[46ch] text-body text-steel" style={{ "--k-delay": "620ms" } as React.CSSProperties}>
               {SHOP.positioning} Find your tires by car, by size or by type — we fit them, and
               we rack the set that comes off.
             </p>
@@ -84,34 +102,70 @@ export default async function HomePage() {
                 here, directly under the headline, before the 3D tire on a
                 phone. Its submit is this view's one primary button. The slot
                 is full-width because the finder sizes itself by container. */}
-            <TireFinder
-              className="w-full"
-              tree={tree}
-              categories={categories}
-              popularSizes={popularSizes}
-              density="compact"
-              headingLevel={2}
-            />
+            <div className="rise" style={{ "--k-delay": "760ms" } as React.CSSProperties}>
+              <TireFinder
+                className="w-full"
+                tree={tree}
+                categories={categories}
+                popularSizes={popularSizes}
+                density="compact"
+                headingLevel={2}
+              />
+            </div>
 
-            <div>
+            <div className="rise" style={{ "--k-delay": "880ms" } as React.CSSProperties}>
               <Button href="/storage" variant="secondary">
                 How storage works
               </Button>
             </div>
           </div>
 
-          {/* The canonical hero object: the same tire, rig and angle every
-              downstream asset uses. Drag to orbit. */}
-          <Panel bordered chamfered className="overflow-hidden lg:sticky lg:top-[88px]">
-            <TireViewer pattern="winter" height={420} className="w-full" />
-            <div className="flex flex-wrap items-center gap-s-2 border-t border-edge px-s-5 py-s-3">
-              {/* The stage draws its own orbit hint, so this bar carries the
-                  spec only — the size in mono, as everywhere else. */}
-              <span className="font-mono text-mono-label text-steel uppercase">
-                Torch W-1 · 225/65R17 102H · Winter
-              </span>
-            </div>
-          </Panel>
+          {/* Where the tire stands. The stage itself lives in TireJourney. */}
+          <div
+            data-tire-slot="hero"
+            role="img"
+            aria-label="225/65R17 tire, winter tread programme, three-quarter view"
+            className="group/slot absolute top-s-7 -right-[46%] -z-10 aspect-square w-[92%] lg:sticky lg:top-[88px] lg:right-auto lg:z-auto lg:w-full"
+          >
+            <span className="tire-wait absolute inset-0 hidden items-center justify-center font-mono text-mono-label text-steel uppercase lg:flex group-data-[ready]/slot:hidden">
+              Building geometry…
+            </span>
+            <HeroCallouts />
+          </div>
+        </div>
+      </section>
+
+      {/* ───────────────────────────────────────────────────────── ticker ── */}
+      {/* Below the tire's layer, so it rolls straight over this on its way down. */}
+      <section aria-label="What we do" className="border-b border-edge py-s-5">
+        <Ticker
+          label={SHOP.positioning}
+          items={["Order online", "We install", "We store", "We swap every season"]}
+        />
+      </section>
+
+      {/* ─────────────────────────────────────────────── the changeover ── */}
+      <ChangeoverScene
+        eyebrow="The October problem"
+        title={["Nobody has room", "for eight tires"]}
+        lede="A condo locker will not take a set of winters. Neither will most garages, once there is a car in them. So the set ends up in a hallway, or on a balcony in the sun, or it does not get swapped at all — which is the expensive version."
+      />
+
+      {/* ───────────────────────────────────────────────── the statement ── */}
+      <section className="relative isolate border-y border-edge bg-panel">
+        {/* Packed snow in the tread, behind the section that argues you should
+            not be storing winters in a hallway. */}
+        <TreadBackdrop tread="winter" anchor="band" />
+
+        <div className="mx-auto flex max-w-[1400px] flex-col items-start gap-s-6 px-s-4 py-s-9 md:px-s-7">
+          <ScrubText
+            className="max-w-[28ch] font-display text-heading text-chrome lg:text-display-l"
+            text="We keep them here. Washed, bagged, inspected on the way in, and logged to a rack code."
+          />
+          <p className="max-w-[54ch] text-body text-steel">
+            We know exactly which set is yours. You book a changeover slot online and the right
+            tires are already at the bay when you pull in.
+          </p>
         </div>
       </section>
 
@@ -137,8 +191,12 @@ export default async function HomePage() {
           note="Tires, fitting and somewhere to put the other set. Most shops do the first two and leave you the third."
         />
 
-        <div className="grid gap-s-4 md:grid-cols-3">
+        {/* Asymmetric on purpose: these are in brand priority, and storage is the
+            recurring one, so it gets the room. */}
+        <div className="grid gap-s-4 md:grid-cols-2 lg:grid-rows-2">
           <ServiceCard
+            lead
+            tread="winter"
             kicker="The one that matters"
             title="Seasonal storage"
             body="Your off-season set lives on our racks, washed, bagged and logged to a bay number. We pull it, fit it and put the other set back every changeover."
@@ -166,56 +224,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ────────────────────────────────────────────── the storage pitch ── */}
-      <section className="relative isolate border-y border-edge bg-panel">
-        {/* Packed snow in the tread, behind the section that argues you should
-            not be storing winters in a hallway. */}
-        <TreadBackdrop tread="winter" anchor="band" />
-
-        <div className="mx-auto grid max-w-[1400px] gap-s-7 px-s-4 py-s-9 md:px-s-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
-          <div className="flex flex-col items-start gap-s-4">
-            <p className="font-mono text-mono-label text-torch uppercase">
-              The October problem
-            </p>
-            <h2 className="text-display-l font-display text-chrome">
-              Nobody has room
-              <br />
-              for eight tires
-            </h2>
-            <p className="max-w-[54ch] text-body text-steel">
-              A condo locker will not take a set of winters. Neither will most garages, once there is
-              a car in them. So the set ends up in a hallway, or on a balcony in the sun, or it does
-              not get swapped at all — which is the expensive version.
-            </p>
-            <p className="max-w-[54ch] text-body text-steel">
-              We keep them here. Washed, bagged, inspected on the way in, and logged to a rack code so
-              we know exactly which set is yours. You book a changeover slot online and the right
-              tires are already at the bay when you pull in.
-            </p>
-            <Button href="/storage" variant="secondary">
-              What storage costs
-            </Button>
-          </div>
-
-          <div className="flex flex-col gap-s-3">
-            {[
-              ["01", "Book a changeover", "Pick a slot online. Ten minutes, not a Saturday."],
-              ["02", "We swap the set", "Off, on, balanced, torqued. Usually under an hour."],
-              ["03", "We rack the other set", "Washed, bagged, logged to a bay code."],
-              ["04", "Next season, repeat", "We text you before the weather turns."],
-            ].map(([n, title, body]) => (
-              <div key={n} className="grid grid-cols-[40px_minmax(0,1fr)] gap-s-4 border-t border-edge pt-s-4">
-                <span className="font-mono text-mono-label text-torch">{n}</span>
-                <div>
-                  <p className="text-subhead text-chrome">{title}</p>
-                  <p className="text-small text-steel">{body}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* ──────────────────────────────────────────────── featured tires ── */}
       <section className="mx-auto max-w-[1400px] px-s-4 py-s-9 md:px-s-7">
         <SectionHead
@@ -227,20 +235,23 @@ export default async function HomePage() {
 
         <div className="grid gap-s-4 sm:grid-cols-2 xl:grid-cols-4">
           {featured.map((tire) => (
-            <Card key={tire.sku} padding="none" as="article" className="group relative flex flex-col">
-              <div className="flex flex-col gap-s-1 border-b border-edge p-s-5">
-                <p className="font-mono text-mono-label text-steel uppercase">
-                  {tire.brandName ?? "Fahrenheit"}
-                  {tire.brandHouse ? " · House" : ""}
-                </p>
-                <h3 className="text-subhead text-chrome">
-                  <Link
-                    href={`/tires/${encodeURIComponent(tire.sku)}`}
-                    className="after:absolute after:inset-0 after:content-[''] group-hover:text-torch"
-                  >
-                    {tire.name}
-                  </Link>
-                </h3>
+            <Card key={tire.sku} padding="none" as="article" className="group relative flex flex-col transition-colors hover:border-steel">
+              <div className="flex items-stretch gap-s-4 border-b border-edge">
+                <TreadGlyph pattern={tire.treadPattern} className="w-s-7 shrink-0 self-stretch" />
+                <div className="flex min-w-0 flex-1 flex-col gap-s-1 py-s-4 pr-s-5">
+                  <p className="font-mono text-mono-label text-steel uppercase">
+                    {tire.brandName}
+                    {tire.brandHouse ? " · House" : ""}
+                  </p>
+                  <h3 className="text-subhead text-chrome">
+                    <Link
+                      href={`/tires/${encodeURIComponent(tire.sku)}`}
+                      className="after:absolute after:inset-0 after:content-[''] group-hover:text-torch motion-safe:transition-colors"
+                    >
+                      {tire.name}
+                    </Link>
+                  </h3>
+                </div>
               </div>
 
               <div className="flex flex-1 flex-col gap-s-4 p-s-5">
@@ -252,9 +263,7 @@ export default async function HomePage() {
                 <div className="mt-auto flex flex-col gap-s-2">
                   {tire.badge ? <PromoBadge badge={tire.badge} className="self-start" /> : null}
                   <div className="flex flex-wrap items-baseline gap-x-s-3">
-                    <span className="font-mono text-mono-spec text-chrome">
-                      {formatCents(tire.priceCents)}
-                    </span>
+                    <Odometer value={formatCents(tire.priceCents)} className="font-mono text-mono-spec text-chrome" />
                     {tire.compareAtCents ? (
                       <span className="font-mono text-mono-label text-steel line-through">
                         {formatCents(tire.compareAtCents)}
@@ -354,19 +363,22 @@ function SectionHead({
   action?: { href: string; label: string };
 }) {
   return (
-    <div className="mb-s-6 grid grid-cols-[52px_minmax(0,1fr)] gap-s-4 border-t border-edge pt-s-4">
-      <span className="pt-[7px] font-mono text-mono-label text-torch">{index}</span>
+    <div data-rv-block className="line-draw mb-s-6 grid grid-cols-[52px_minmax(0,1fr)] gap-s-4 border-t border-edge pt-s-4">
+      <Kinetic mode="chars" text={index} className="pt-[7px] font-mono text-mono-label text-torch" />
       <div className="flex flex-wrap items-end justify-between gap-s-4">
         <div>
-          <h2 className="text-heading font-display text-chrome">{title}</h2>
+          <Kinetic mode="words" as="h2" text={title} className="text-heading font-display text-chrome" />
           <p className="mt-s-2 max-w-[64ch] text-small text-steel">{note}</p>
         </div>
         {action ? (
           <Link
             href={action.href}
-            className="inline-flex min-h-[44px] items-center font-mono text-mono-label text-steel uppercase hover:text-chrome"
+            className="group inline-flex min-h-[44px] items-center gap-s-2 font-mono text-mono-label text-steel uppercase hover:text-chrome motion-safe:transition-colors"
           >
-            {action.label} →
+            {action.label}
+            <span aria-hidden="true" className="motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-machined motion-safe:group-hover:translate-x-s-1">
+              →
+            </span>
           </Link>
         ) : null}
       </div>
@@ -374,7 +386,47 @@ function SectionHead({
   );
 }
 
+/** Dimension lines on the hero tire, as on a drawing. Real figures for this tire. */
+function HeroCallouts() {
+  return (
+    <div data-tire-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 hidden lg:block">
+      <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" fill="none">
+        {CALLOUTS.map((callout) => (
+          <path
+            key={callout.label}
+            d={callout.path}
+            pathLength={1}
+            stroke="var(--color-steel)"
+            strokeWidth="0.18"
+            opacity="0.7"
+            className="callout-line"
+            style={{ "--k-delay": `${callout.delay}ms` } as React.CSSProperties}
+          />
+        ))}
+      </svg>
+      {CALLOUTS.map((callout) => (
+        <Kinetic
+          key={callout.label}
+          mode="chars"
+          text={callout.label}
+          delay={callout.delay + 400}
+          className="absolute font-mono text-mono-label whitespace-nowrap text-chrome uppercase"
+          style={callout.at}
+        />
+      ))}
+    </div>
+  );
+}
+
+const CALLOUTS = [
+  { label: "Torch W-1 · Winter", path: "M 19 21 L 10 7 L 0 7", at: { left: "0", top: "3%" }, delay: 1500 },
+  { label: "225/65R17 102H", path: "M 82 30 L 90 21 L 100 21", at: { right: "0", top: "17%" }, delay: 1700 },
+  { label: "OD 724 mm", path: "M 76 89 L 85 96 L 100 96", at: { right: "0", bottom: "5%" }, delay: 1900 },
+] as const;
+
 function ServiceCard({
+  lead = false,
+  tread,
   kicker,
   title,
   body,
@@ -383,6 +435,8 @@ function ServiceCard({
   href,
   cta,
 }: {
+  lead?: boolean;
+  tread?: TreadPattern;
   kicker: string;
   title: string;
   body: string;
@@ -392,25 +446,35 @@ function ServiceCard({
   cta: string;
 }) {
   return (
-    <Card as="article" className="flex flex-col gap-s-4">
-      <p className="font-mono text-mono-label text-steel uppercase">{kicker}</p>
-      <h3 className="text-heading font-display text-chrome">{title}</h3>
-      <p className="text-small text-steel">{body}</p>
-
-      {priceCents ? (
-        <p className="mt-auto flex items-baseline gap-s-2">
-          <span className="font-mono text-mono-spec text-chrome">{formatCents(priceCents)}</span>
-          {unit ? (
-            <span className="font-mono text-mono-label text-steel uppercase">{unit}</span>
-          ) : null}
-        </p>
-      ) : (
-        <div className="mt-auto" />
+    <Card
+      as="article"
+      padding="none"
+      className={cn(
+        "group relative flex overflow-hidden transition-colors hover:border-steel",
+        lead && "md:col-span-2 lg:col-span-1 lg:row-span-2",
       )}
+    >
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-s-4 p-s-5", lead && "lg:p-s-6")}>
+        <p className="font-mono text-mono-label text-steel uppercase">{kicker}</p>
+        <h3 className={cn("font-display text-heading text-chrome", lead && "lg:text-display-l")}>{title}</h3>
+        <p className={cn("text-small text-steel", lead && "max-w-[44ch] lg:text-body")}>{body}</p>
 
-      <Button href={href} variant="ghost" className="self-start">
-        {cta}
-      </Button>
+        {priceCents ? (
+          <p className="mt-auto flex items-baseline gap-s-2">
+            <Odometer value={formatCents(priceCents)} className="font-mono text-mono-spec text-chrome" />
+            {unit ? (
+              <span className="font-mono text-mono-label text-steel uppercase">{unit}</span>
+            ) : null}
+          </p>
+        ) : (
+          <div className="mt-auto" />
+        )}
+
+        <Button href={href} variant="ghost" className="-ml-s-4 self-start">
+          {cta}
+        </Button>
+      </div>
+      {tread ? <TreadGlyph pattern={tread} className="hidden w-[96px] shrink-0 self-stretch border-l border-edge lg:block" /> : null}
     </Card>
   );
 }
@@ -418,7 +482,13 @@ function ServiceCard({
 function Proof({ stat, label, body }: { stat: string; label: string; body: string }) {
   return (
     <div className="bg-void p-s-6">
-      <p className="font-display text-display-l text-chrome">{stat}</p>
+      <div className="h-[58px]">
+      {/\d/.test(stat) ? (
+        <Odometer as="p" value={stat} className="font-display text-display-l text-chrome" />
+      ) : (
+        <Kinetic as="p" mode="words" text={stat} className="font-display text-display-l text-chrome" />
+      )}
+      </div>
       <p className="mt-s-2 font-mono text-mono-label text-torch uppercase">{label}</p>
       <p className="mt-s-3 text-small text-steel">{body}</p>
     </div>

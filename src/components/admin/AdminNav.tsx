@@ -8,7 +8,11 @@ import { cn } from "@/lib/cn";
 export type AdminNavItem = {
   href: string;
   label: string;
-  /** Owner-only sections are still rendered for staff, just not linked. */
+  /**
+   * Owner-only sections are left out of a staff member's rail entirely. That
+   * is tidiness, not access control: each of those pages, its queries and its
+   * actions refuse a staff session on their own.
+   */
   ownerOnly?: boolean;
 };
 
@@ -22,6 +26,10 @@ export const ADMIN_NAV: AdminNavItem[] = [
   { href: "/admin/appointments", label: "Bays" },
   { href: "/admin/emails", label: "Emails" },
   { href: "/admin/reports", label: "Reports" },
+  { href: "/admin/chat", label: "Chat", ownerOnly: true },
+  { href: "/admin/exports", label: "Exports", ownerOnly: true },
+  { href: "/admin/staff", label: "Staff", ownerOnly: true },
+  { href: "/admin/integrations", label: "Integrations", ownerOnly: true },
 ];
 
 function isActive(pathname: string, href: string): boolean {
@@ -30,16 +38,17 @@ function isActive(pathname: string, href: string): boolean {
 
 /**
  * The section rail. Client-side only because it needs the current path; the
- * active marker is a 2px Torch bar rather than a fill, so eight nav items cost
- * the layout almost none of its Torch budget.
+ * active marker is a 2px Torch bar rather than a fill, so a dozen nav items
+ * cost the layout almost none of its Torch budget.
  */
-export function AdminNav() {
+export function AdminNav({ isOwner }: { isOwner: boolean }) {
   const pathname = usePathname();
+  const items = ADMIN_NAV.filter((item) => isOwner || !item.ownerOnly);
 
   return (
     <nav aria-label="Admin sections" className="lg:sticky lg:top-[96px]">
       <ul className="flex gap-s-1 overflow-x-auto lg:flex-col lg:overflow-visible">
-        {ADMIN_NAV.map((item) => {
+        {items.map((item) => {
           const active = isActive(pathname, item.href);
           return (
             <li key={item.href} className="shrink-0 lg:shrink">

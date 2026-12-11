@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import {
+  CatalogueEnrichmentForm,
+  CatalogueListingForm,
+  CatalogueStockForm,
+} from "@/components/admin/CatalogueForms";
 import { ChartFrame, ColumnChart } from "@/components/admin/charts";
 import { DataPoint, PageHeader, Section } from "@/components/admin/Shell";
 import { StatGrid, StatTile, formatBps } from "@/components/admin/Stat";
@@ -21,13 +26,18 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { SpecBadge } from "@/components/ui";
+import {
+  adjustStockAction,
+  saveProductEnrichmentAction,
+  saveProductListingAction,
+} from "@/lib/admin/catalogue-actions";
 import { PROMOTION_TYPE_LABELS } from "@/lib/admin/describe";
 import { LOW_STOCK_THRESHOLD, getProductDetail } from "@/lib/admin/queries";
-import type { StatusTone } from "@/lib/admin/status";
+import { formatStoredCents, type StatusTone } from "@/lib/admin/status";
 import { formatDay, formatDayGap, formatDayTime, formatMonth } from "@/lib/admin/time";
-import type { PromotionType } from "@/db";
+import { TREAD_PATTERNS, type PromotionType } from "@/db/enums";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { salesMode } from "@/lib/platform/settings";
 
 /** What each inventory movement actually was, in counter language. */
 const MOVEMENT_LABELS: Record<string, string> = {
@@ -35,8 +45,12 @@ const MOVEMENT_LABELS: Record<string, string> = {
   sale: "Sold",
   return: "Returned",
   adjustment: "Count adjusted",
+  count: "Count corrected",
   damage: "Written off",
   transfer: "Transferred",
+  sync: "Set from Kaissa",
+  reserve: "Reserved",
+  release: "Released",
 };
 
 const PROMOTION_STATUS_TONES: Record<string, StatusTone> = {
@@ -58,7 +72,13 @@ export default async function ProductDetailPage({
 
   const { product, now } = detail;
   const showCost = detail.actor.isOwner;
+  const isOwner = detail.actor.isOwner;
   const isTire = product.kind === "tire";
+  /* Who holds price and stock (lib/admin/catalogue-actions.ts): Kaissa in
+     Kaissa mode, this website otherwise. Null is a misconfigured deployment:
+     nothing is editable until SALES_MODE says. */
+  const mode = salesMode();
+  const websiteOwnsStock = mode !== null && mode !== "kaissa";
 
   const soldTwelve = detail.monthly.reduce((total, month) => total + month.qty, 0);
   const revenueTwelve = detail.monthly.reduce((total, month) => total + month.revenueCents, 0);
@@ -99,18 +119,18 @@ export default async function ProductDetailPage({
       <StatGrid columns={showCost ? 6 : 4} className="mb-s-5">
         <StatTile
           label="Price"
-          value={formatCents(product.priceCents)}
+          value={formatStoredCents(product.priceCents)}
           hint={
             product.compareAtCents == null
               ? product.unit
-              : `${product.unit} · was ${formatCents(product.compareAtCents)}`
+              : `${product.unit} · was ${formatStoredCents(product.compareAtCents)}`
           }
           accent
         />
         <StatTile
-          label="On hand"
+          label="Available"
           value={isTire ? String(product.stock) : "—"}
-          hint={stockLabel}
+          hint={detail.reserved > 0 ? `${stockLabel} · ${detail.reserved} more set aside for open orders` : stockLabel}
         />
         <StatTile
           label="Sold all-time"
@@ -119,13 +139,13 @@ export default async function ProductDetailPage({
         />
         <StatTile
           label="Revenue all-time"
-          value={formatCents(product.soldCents)}
-          hint={`${formatCents(revenueTwelve)} in the last twelve months`}
+          value={formatStoredCents(product.soldCents)}
+          hint={`${formatStoredCents(revenueTwelve)} in the last twelve months`}
         />
         {showCost && (
           <StatTile
             label="Landed cost"
-            value={product.costCents == null ? "—" : formatCents(product.costCents)}
+            value={product.costCents == null ? "—" : formatStoredCents(product.costCents)}
             hint="Owner only"
           />
         )}
@@ -136,7 +156,7 @@ export default async function ProductDetailPage({
             hint={
               product.costCents == null
                 ? "No cost on file for this line."
-                : `${formatCents(product.priceCents - product.costCents)} a unit`
+                : `${formatStoredCents(product.priceCents - product.costCents)} a unit`
             }
           />
         )}
@@ -242,9 +262,40 @@ export default async function ProductDetailPage({
             </div>
           </Section>
 
+          {isOwner && (
+            <Section
+              title="Description and specification"
+              description={
+                mode === "kaissa"
+                  ? "The website's own words about this line. Kaissa's catalogue sync never touches these fields, so edits here stick."
+                  : "The words and specification the storefront shows for this line."
+              }
+              className="mt-s-5"
+            >
+              <div className="chamfer-14 border border-edge bg-panel p-s-5">
+                <CatalogueEnrichmentForm
+                  productId={product.id}
+                  isTire={isTire}
+                  blurb={product.blurb}
+                  features={product.features}
+                  treadPattern={product.treadPattern}
+                  severeSnow={product.severeSnow}
+                  mudSnow={product.mudSnow}
+                  runFlat={product.runFlat}
+                  utqgTreadwear={product.utqgTreadwear}
+                  utqgTraction={product.utqgTraction}
+                  utqgTemperature={product.utqgTemperature}
+                  warrantyKm={product.warrantyKm}
+                  treadPatterns={TREAD_PATTERNS}
+                  action={saveProductEnrichmentAction}
+                />
+              </div>
+            </Section>
+          )}
+
           <Section
             title="Twelve months of sales"
-            description="Revenue booked against this SKU, month by month. Cancelled and refunded orders are left out."
+            description="Revenue on paid orders for this SKU, month by month, before HST."
             className="mt-s-5"
           >
             {hasSalesCurve ? (
@@ -252,9 +303,9 @@ export default async function ProductDetailPage({
                 title={`${formatMonth(detail.monthly[0].start)} → ${formatMonth(
                   detail.monthly[detail.monthly.length - 1].start,
                 )}`}
-                note={`${soldTwelve} ${product.unit === "per tire" ? "tires" : "units"} · ${formatCents(
+                note={`${soldTwelve} ${product.unit === "per tire" ? "tires" : "units"} · ${formatStoredCents(
                   revenueTwelve,
-                )} over the window · ${formatCents(product.soldCents)} all-time`}
+                )} over the window · ${formatStoredCents(product.soldCents)} all-time`}
               >
                 <ColumnChart
                   labels={detail.monthly.map((month) => formatMonth(month.start))}
@@ -386,7 +437,7 @@ export default async function ProductDetailPage({
                         <TD align="right" mono>
                           {order.qty}
                         </TD>
-                        <MoneyTD>{formatCents(order.lineTotalCents)}</MoneyTD>
+                        <MoneyTD>{formatStoredCents(order.lineTotalCents)}</MoneyTD>
                       </TR>
                     ))
                   )}
@@ -411,24 +462,77 @@ export default async function ProductDetailPage({
               </p>
               <p className="text-small text-steel">
                 {isTire
-                  ? `${stockLabel}. Counted in single tires — a set of four is four.`
+                  ? `Available to sell. ${stockLabel}. Counted in single tires — a set of four is four.`
                   : "A service is not stocked; it is booked into a bay."}
               </p>
+              {isTire && detail.reserved > 0 && (
+                <DataPoint
+                  label="Set aside for open orders"
+                  value={`${detail.reserved} · ${product.stock + detail.reserved} in the building`}
+                  mono
+                />
+              )}
               {isTire && product.stock > 0 && product.stock <= LOW_STOCK_THRESHOLD && (
                 <span className="inline-flex">
                   <StatusPill label="Reorder" tone="attention" />
                 </span>
               )}
+              {isTire && (
+                <div className="border-t border-edge pt-s-4">
+                  {websiteOwnsStock ? (
+                    <CatalogueStockForm
+                      productId={product.id}
+                      stock={product.stock}
+                      reserved={detail.reserved}
+                      action={adjustStockAction}
+                    />
+                  ) : (
+                    <p className="text-small text-steel">
+                      {mode === "kaissa"
+                        ? "Kaissa holds the stock count. Receive, write off and count tires in Kaissa; the catalogue sync brings the number here, and checkout re-reads it live."
+                        : "SALES_MODE is not set to a working value, so stock cannot be changed here until it is."}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
+          </Panel>
+
+          <Panel title="Listing">
+            {isOwner ? (
+              <div className="flex flex-col gap-s-4">
+                {!websiteOwnsStock && (
+                  <p className="text-small text-steel">
+                    {mode === "kaissa"
+                      ? `The price, ${formatStoredCents(product.priceCents)}, is Kaissa's: change it there. The compare-at price, listing and featuring are the website's own.`
+                      : "SALES_MODE is not set to a working value, so the price cannot be changed until it is."}
+                  </p>
+                )}
+                <CatalogueListingForm
+                  productId={product.id}
+                  priceCents={product.priceCents}
+                  compareAtCents={product.compareAtCents}
+                  active={product.active}
+                  featured={product.featured}
+                  priceEditable={websiteOwnsStock}
+                  action={saveProductListingAction}
+                />
+              </div>
+            ) : (
+              <p className="text-small text-steel">
+                Price, listing and the description are the owner&rsquo;s to change.
+                {websiteOwnsStock && isTire && " Anyone on staff records stock movements, in the panel above."}
+              </p>
+            )}
           </Panel>
 
           <Panel title="Money">
             <div className="flex flex-col gap-s-3">
-              <DataPoint label="Price" value={formatCents(product.priceCents)} mono />
+              <DataPoint label="Price" value={formatStoredCents(product.priceCents)} mono />
               <DataPoint
                 label="Compare at"
                 value={
-                  product.compareAtCents == null ? "—" : formatCents(product.compareAtCents)
+                  product.compareAtCents == null ? "—" : formatStoredCents(product.compareAtCents)
                 }
                 mono
               />
@@ -437,7 +541,7 @@ export default async function ProductDetailPage({
                 <>
                   <DataPoint
                     label="Landed cost"
-                    value={product.costCents == null ? "—" : formatCents(product.costCents)}
+                    value={product.costCents == null ? "—" : formatStoredCents(product.costCents)}
                     mono
                   />
                   <DataPoint
@@ -445,7 +549,7 @@ export default async function ProductDetailPage({
                     value={
                       product.marginBps == null || product.costCents == null
                         ? "—"
-                        : `${formatBps(product.marginBps)} · ${formatCents(
+                        : `${formatBps(product.marginBps)} · ${formatStoredCents(
                             product.priceCents - product.costCents,
                           )}`
                     }
@@ -454,7 +558,7 @@ export default async function ProductDetailPage({
                   {isTire && product.costCents != null && (
                     <DataPoint
                       label="Shelf at cost"
-                      value={formatCents(product.stock * product.costCents)}
+                      value={formatStoredCents(product.stock * product.costCents)}
                       mono
                     />
                   )}

@@ -4,7 +4,7 @@
  * This lives apart from cart.ts deliberately. cart.ts imports the database and
  * next/headers, so anything that pulls from it is dragged into the server
  * bundle; the client components that render these radio choices would take
- * better-sqlite3 into the browser with them. Constants and types only, here.
+ * the database driver into the browser with them. Constants and types only, here.
  */
 
 export type FulfilmentChoice = "install" | "pickup" | "storage";

@@ -1,5 +1,5 @@
 /**
- * Money for Fahrenheit Tire.
+ * Money, for the whole storefront.
  *
  * Every monetary value in this codebase is an INTEGER NUMBER OF CENTS, CAD,
  * and is named `somethingCents`. There are no floats in the money path: floats

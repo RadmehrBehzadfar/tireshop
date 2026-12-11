@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, ViewTransition } from "react";
 
 import { HeaderSizeSearch } from "@/components/shop/HeaderSizeSearch";
 import { TreadGlyph } from "@/components/shop/TreadGlyph";
@@ -346,9 +346,16 @@ export function TiresMenu({
               <span className="sr-only normal-case">, current section</span>
               {/* The one accent rule the header is allowed: under the section you
                   are in, never longer than the word. */}
-              <span aria-hidden="true" className="absolute bottom-0 left-0 h-[2px] w-full bg-torch" />
+              <ViewTransition name="nav-accent" share="nav-accent" default="none">
+                <span aria-hidden="true" className="absolute bottom-0 left-0 h-[2px] w-full bg-torch" />
+              </ViewTransition>
             </>
-          ) : null}
+          ) : (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0 left-0 h-[2px] w-full origin-left scale-x-0 bg-steel group-hover:scale-x-100 motion-safe:transition-transform motion-safe:duration-[320ms] motion-safe:ease-machined"
+            />
+          )}
         </span>
         <svg
           viewBox="0 0 12 8"
@@ -366,7 +373,7 @@ export function TiresMenu({
       <div
         id={panelId}
         hidden={!open}
-        className="absolute inset-x-0 top-full hidden border-y border-edge bg-panel lg:block"
+        className="panel-open absolute inset-x-0 top-full hidden border-y border-edge bg-panel lg:block"
       >
         <div className="mx-auto grid max-w-[1400px] grid-cols-[minmax(0,1fr)_240px] gap-s-6 px-s-7 pt-s-5 pb-s-6 xl:grid-cols-[minmax(0,1fr)_280px] xl:gap-s-7">
           <div>

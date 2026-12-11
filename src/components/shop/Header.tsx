@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, ViewTransition, type ReactNode } from "react";
 
-import { Logo } from "@/components/brand/Logo";
+import { InteractiveLogo } from "@/components/brand/InteractiveLogo";
 import type { CategorySummary } from "@/components/shop/category-summaries";
 import { HeaderSizeSearch } from "@/components/shop/HeaderSizeSearch";
 import {
@@ -61,6 +61,10 @@ function PersonGlyph({ className }: { className?: string }) {
   );
 }
 
+/* Runs out under the word on hover. Steel, so Torch stays the current page's. */
+const HOVER_RULE =
+  "absolute bottom-0 left-0 h-[2px] w-full origin-left scale-x-0 bg-steel group-hover:scale-x-100 motion-safe:transition-transform motion-safe:duration-[320ms] motion-safe:ease-machined";
+
 function NavLink({ href, label, active }: { href: string; label: string; active: boolean }) {
   return (
     <Link
@@ -75,8 +79,12 @@ function NavLink({ href, label, active }: { href: string; label: string; active:
       {/* The one accent rule the header is allowed: 2px Torch, under the page
           you are on, never longer than the word it underlines. */}
       {active ? (
-        <span aria-hidden="true" className="absolute bottom-0 left-0 h-[2px] w-full bg-torch" />
-      ) : null}
+        <ViewTransition name="nav-accent" share="nav-accent" default="none">
+          <span aria-hidden="true" className="absolute bottom-0 left-0 h-[2px] w-full bg-torch" />
+        </ViewTransition>
+      ) : (
+        <span aria-hidden="true" className={HOVER_RULE} />
+      )}
       <span aria-hidden="true" className={HEADER_FOCUS_RING} />
     </Link>
   );
@@ -271,14 +279,14 @@ export function Header({
   const tiresActive = isSection(pathname, "/tires") || isSection(pathname, "/fitment");
 
   return (
-    <header ref={headerRef} className="sticky top-0 z-40 border-b border-edge bg-panel">
+    <header ref={headerRef} className="header-step sticky top-0 z-40 border-b border-edge bg-panel">
       <div className="mx-auto flex h-[64px] max-w-[1400px] items-center gap-s-5 px-s-4 lg:px-s-7">
         <Link
           href="/"
-          aria-label="Fahrenheit Tire, home"
+          aria-label="BandB, home"
           className="flex h-[44px] shrink-0 items-center text-chrome"
         >
-          <Logo variant="horizontal" size={26} title={null} />
+          <InteractiveLogo variant="horizontal" size={26} behavior="hover" title={null} />
         </Link>
 
         <nav aria-label="Main" className="hidden self-stretch lg:flex">
@@ -323,7 +331,8 @@ export function Header({
               )}
             >
               <span>Cart</span>
-              <span className={cn("font-bold", cartCount > 0 ? "text-torch" : "text-steel")}>
+              {/* Keyed on the value: a change remounts it, and it rolls in. */}
+              <span key={cartCount} className={cn("count-roll font-bold", cartCount > 0 ? "text-torch" : "text-steel")}>
                 {cartCount}
               </span>
               <span className="sr-only">
@@ -368,7 +377,7 @@ export function Header({
         ref={drawerRef}
         id={drawerId}
         hidden={!open}
-        className="absolute inset-x-0 top-full h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain border-t border-edge bg-panel lg:hidden"
+        className="panel-open absolute inset-x-0 top-full h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain border-t border-edge bg-panel lg:hidden"
       >
         <nav aria-label="Main" className="mx-auto max-w-[1400px] px-s-4 pt-s-5 pb-s-8">
           {/* The account first: on a phone the menu is the only place it lives. */}

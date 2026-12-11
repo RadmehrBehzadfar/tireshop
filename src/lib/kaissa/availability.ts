@@ -9,7 +9,34 @@ import "server-only";
  *   confirmed".
  * - availabilityFresh: never cached, for add to cart and checkout. Throws when
  *   Kaissa cannot answer, because nothing is sold without a fresh orderable.
+ *
+ * ── THE KEY'S BUDGET IS SHARED (P-052) ──────────────────────────────────────
+ * Kaissa allows one storefront key 120 requests a minute, and every copy of
+ * the website, every page render, every add to cart, every checkout and every
+ * job spends from that one allowance. Anonymous traffic — a crawler, a few
+ * people clicking Add to cart — could spend all of it, and then every real
+ * checkout fails with "could not reach the shop's system", which looks
+ * exactly like a Kaissa outage. So the two anonymous uses are capped, across
+ * every instance, in the shared rate_limits table:
+ *
+ *   display    at most DISPLAY_SHARE of the key's minute. Over it, pages show
+ *              "availability is being confirmed" (the spec's own fallback)
+ *              rather than asking Kaissa.
+ *   cart       at most CART_SHARE of the minute across the site, plus a limit
+ *              per caller IP and per cart. Over it, add to cart is refused
+ *              with a retryable "busy" error.
+ *   checkout   never capped here. Everything the two caps leave — about half
+ *              the key — is what checkout and the jobs run on.
+ *
+ * Identical requests in flight at the same moment on one instance share one
+ * call (single-flight), so a burst of renders of the same page costs one.
+ * ────────────────────────────────────────────────────────────────────────────
  */
+
+import { createHash } from "node:crypto";
+
+import { log } from "@/lib/platform/log";
+import { hit } from "@/lib/platform/rate-limit";
 
 import { distinctSkus, fetchAvailabilityRows, KaissaError, logKaissaFailure } from "./client";
 import { isKaissaEnabled } from "./config";
@@ -43,6 +70,23 @@ const displayCache = new Map<string, Cached>();
 let displayPausedUntil = 0;
 let clock: () => number = () => Date.now();
 
+/* ── the shared budget ── */
+
+const BUDGET_WINDOW_MS = 60_000;
+/** Kaissa's default per-key limit (spec section 3). Set KAISSA_KEY_REQUESTS_PER_MINUTE if Kaissa raises the key's. */
+const DEFAULT_KEY_REQUESTS_PER_MINUTE = 120;
+/** Share of the key's minute that page renders may spend. */
+const DISPLAY_SHARE = 0.3;
+/** Share of the key's minute that add to cart may spend, site-wide. */
+const CART_SHARE = 0.25;
+/** Add-to-cart availability reads per minute from one IP, and for one cart. */
+const CART_READS_PER_IP_PER_MINUTE = 20;
+const CART_READS_PER_CART_PER_MINUTE = 20;
+
+/** Requests in flight on this instance, by the exact SKU set they ask for. */
+const inFlight = new Map<string, Promise<Map<string, AvailabilityRow>>>();
+let budgetStoreWarned = false;
+
 export function setAvailabilityClockForTests(now: (() => number) | null): void {
   clock = now ?? (() => Date.now());
 }
@@ -50,6 +94,59 @@ export function setAvailabilityClockForTests(now: (() => number) | null): void {
 export function resetAvailabilityCacheForTests(): void {
   displayCache.clear();
   displayPausedUntil = 0;
+  inFlight.clear();
+}
+
+function keyRequestsPerMinute(): number {
+  const raw = Number((process.env.KAISSA_KEY_REQUESTS_PER_MINUTE ?? "").trim());
+  return Number.isInteger(raw) && raw >= 10 && raw <= 100_000 ? raw : DEFAULT_KEY_REQUESTS_PER_MINUTE;
+}
+
+/**
+ * Counts one request against a shared bucket. Fails OPEN: the budget protects
+ * checkout from being starved, and a database that cannot count is not a
+ * reason to stop the shop answering at all (it has bigger problems, reported
+ * elsewhere). Said once per process, not once per render.
+ */
+async function withinBudget(key: string, limit: number): Promise<boolean> {
+  try {
+    return (await hit(key, Math.max(1, Math.floor(limit)), BUDGET_WINDOW_MS)).allowed;
+  } catch (error) {
+    if (!budgetStoreWarned) {
+      budgetStoreWarned = true;
+      log.error("kaissa.budget_store_unavailable", error, { bucket: key.split(":").slice(0, 3).join(":") });
+    }
+    return true;
+  }
+}
+
+/** Callers are counted by a digest of their IP: the limiter needs identity, not the address. */
+function callerKey(ip: string): string {
+  return createHash("sha256").update(ip, "utf8").digest("hex").slice(0, 32);
+}
+
+/** One call for identical SKU sets already in flight on this instance. */
+function sharedFetch(skus: string[]): Promise<Map<string, AvailabilityRow>> {
+  const key = JSON.stringify([...skus].sort());
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const started = fetchAvailabilityRows(skus).finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, started);
+  return started;
+}
+
+/** The error an over-budget add to cart gets. Retryable, like Kaissa's own 429. */
+function busy(retryAfterSeconds: number): KaissaError {
+  return new KaissaError(
+    429,
+    "RATE_LOCAL",
+    "The shop's system is busy. Please try again in a minute.",
+    null,
+    undefined,
+    Math.max(1, Math.ceil(retryAfterSeconds)),
+  );
 }
 
 export function unknownAvailability(sku: string): LiveAvailability {
@@ -119,9 +216,14 @@ export async function availabilityForDisplay(
     if (missing.length === 0) return { rows, reachable: true };
     if (now < displayPausedUntil) return { rows: new Map(), reachable: false };
 
+    // Over the shared display budget: say "being confirmed" rather than ask.
+    if (!(await withinBudget("kaissa:budget:display", keyRequestsPerMinute() * DISPLAY_SHARE))) {
+      return { rows: new Map(), reachable: false };
+    }
+
     let fetched: Map<string, AvailabilityRow>;
     try {
-      fetched = await fetchAvailabilityRows(missing);
+      fetched = await sharedFetch(missing);
     } catch (err) {
       logKaissaFailure(err, "availability for display");
       if (err instanceof KaissaError && err.retryable) {
@@ -145,16 +247,49 @@ export async function availabilityForDisplay(
   }
 }
 
+export type FreshAvailabilityOptions = {
+  /**
+   * `cart` (add to cart, quantity changes) is capped by the shared budget and
+   * per caller; `checkout` is not — it is what the budget is kept for. Omitted
+   * means checkout, so a caller that has not opted in is never throttled.
+   */
+  purpose?: "cart" | "checkout";
+  /** Who is asking, for the per-caller cart limits. The IP is hashed, never stored. */
+  caller?: { ip?: string | null; cartId?: number | null };
+};
+
 /**
  * For add to cart and checkout. Never reads or writes the display cache.
  * Every requested SKU is in the map; throws KaissaError (NOT_CONFIGURED in demo
- * mode) when Kaissa cannot answer.
+ * mode) when Kaissa cannot answer, and KaissaError 429 RATE_LOCAL when an add
+ * to cart is over its share of the key's budget.
  */
-export async function availabilityFresh(skus: string[]): Promise<Map<string, LiveAvailability>> {
+export async function availabilityFresh(
+  skus: string[],
+  options: FreshAvailabilityOptions = {},
+): Promise<Map<string, LiveAvailability>> {
   const wanted = distinctSkus(skus);
   const rows = new Map<string, LiveAvailability>();
   if (wanted.length === 0) return rows;
-  const fetched = await fetchAvailabilityRows(wanted);
+
+  if (options.purpose === "cart" && isKaissaEnabled()) {
+    const ip = options.caller?.ip?.trim();
+    if (ip && !(await withinBudget(`kaissa:budget:cart:ip:${callerKey(ip)}`, CART_READS_PER_IP_PER_MINUTE))) {
+      throw busy(60);
+    }
+    const cartId = options.caller?.cartId;
+    if (
+      typeof cartId === "number" &&
+      !(await withinBudget(`kaissa:budget:cart:cart:${cartId}`, CART_READS_PER_CART_PER_MINUTE))
+    ) {
+      throw busy(60);
+    }
+    if (!(await withinBudget("kaissa:budget:cart", keyRequestsPerMinute() * CART_SHARE))) {
+      throw busy(30);
+    }
+  }
+
+  const fetched = await sharedFetch(wanted);
   for (const sku of wanted) {
     const row = fetched.get(sku);
     rows.set(sku, row ? toLiveAvailability(row) : unknownAvailability(sku));

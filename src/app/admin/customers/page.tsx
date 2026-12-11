@@ -18,16 +18,17 @@ import {
   Tick,
   TickHead,
 } from "@/components/admin/Table";
-import { readEnum, readParam } from "@/components/admin/urls";
-import { listCustomers } from "@/lib/admin/queries";
+import { readEnum, readPage, readParam } from "@/components/admin/urls";
+import { CUSTOMERS_PER_PAGE, listCustomers } from "@/lib/admin/queries";
 import { formatDay, formatDayGap } from "@/lib/admin/time";
 import type { CustomerSort } from "@/lib/admin/types";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { formatStoredCents } from "@/lib/admin/status";
 
 const PATH = "/admin/customers";
 
 const SORTS: CustomerSort[] = ["orders", "value", "aov", "recent", "name"];
+const VIEWS = ["open", "closed"] as const;
 
 const ACCOUNT_LABELS: Record<string, string> = {
   retail: "Retail",
@@ -47,16 +48,19 @@ export default async function CustomersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireRole("owner", "staff");
+  const user = await requireRole("owner", "staff");
+  const isOwner = user.role === "owner";
 
   const params = await searchParams;
   const sort = readEnum<CustomerSort>(params, "sort", SORTS, "orders");
   const query = readParam(params, "q");
+  // Closed accounts are the owner's view only; the query enforces it as well.
+  const view = isOwner ? readEnum(params, "view", VIEWS, "open") : "open";
 
-  const result = await listCustomers(sort, query);
+  const result = await listCustomers({ sort, query, page: readPage(params), view });
   const { rows, totals, guests, repeatCount, now } = result;
 
-  const linkParams = { q: query };
+  const linkParams = { q: query, view: result.view === "open" ? undefined : result.view };
   const repeatShare =
     totals.customers === 0 ? 0 : Math.round((repeatCount * 100) / totals.customers);
 
@@ -65,7 +69,11 @@ export default async function CustomersPage({
       <PageHeader
         eyebrow="Customers"
         title="Who buys, and how often"
-        description="Every account that has ever been through the shop, with the order count and the money behind it. Cancelled and refunded orders are left out of both figures."
+        description={
+          result.view === "closed"
+            ? "Accounts their owners closed. Their contact details have been erased; the orders stay on the books."
+            : "Every open account, with the paid order count and the money behind it, net of refunds. Unpaid reservations and cancelled orders are left out of both figures."
+        }
       />
 
       <StatGrid columns={4} className="mb-s-4">
@@ -83,7 +91,7 @@ export default async function CustomersPage({
               : `Plus ${guests.orders} guest ${guests.orders === 1 ? "order" : "orders"} with no account`
           }
         />
-        <StatTile label="Lifetime value" value={formatCents(totals.lifetimeCents)} accent />
+        <StatTile label="Lifetime value" value={formatStoredCents(totals.lifetimeCents)} accent />
         <StatTile
           label="Came back"
           value={String(repeatCount)}
@@ -97,7 +105,7 @@ export default async function CustomersPage({
 
       <FilterBar
         path={PATH}
-        values={{ q: query }}
+        values={{ q: query, view: result.view === "closed" ? "closed" : "" }}
         extra={{ sort }}
         fields={[
           {
@@ -107,6 +115,20 @@ export default async function CustomersPage({
             placeholder: "Osei",
             width: "w-[280px]",
           },
+          ...(isOwner
+            ? [
+                {
+                  kind: "select" as const,
+                  name: "view",
+                  label: "Accounts",
+                  options: [
+                    { value: "open", label: "Open accounts" },
+                    { value: "closed", label: "Closed accounts" },
+                  ],
+                  width: "w-[200px]",
+                },
+              ]
+            : []),
         ]}
       />
 
@@ -203,17 +225,17 @@ export default async function CustomersPage({
 
                   <TD align="right" className="whitespace-nowrap">
                     <span className="block font-mono text-subhead text-chrome">
-                      {formatCents(customer.lifetimeCents)}
+                      {formatStoredCents(customer.lifetimeCents)}
                     </span>
                     {customer.discountCents > 0 && (
                       <span className="mt-s-1 block font-mono text-[11px] text-steel">
-                        after −{formatCents(customer.discountCents)} off
+                        after −{formatStoredCents(customer.discountCents)} off
                       </span>
                     )}
                   </TD>
 
                   <MoneyTD muted={customer.orderCount === 0}>
-                    {customer.orderCount === 0 ? "—" : formatCents(customer.averageCents)}
+                    {customer.orderCount === 0 ? "—" : formatStoredCents(customer.averageCents)}
                   </MoneyTD>
 
                   <TD mono muted>
@@ -261,19 +283,20 @@ export default async function CustomersPage({
       <Pagination
         path={PATH}
         params={{ ...linkParams, sort }}
-        page={1}
-        pageCount={1}
-        total={rows.length}
-        unit={rows.length === 1 ? "customer" : "customers"}
+        page={result.page}
+        pageCount={result.pageCount}
+        total={totals.customers}
+        unit={totals.customers === 1 ? "customer" : "customers"}
       />
 
       <Footnote>
         {guests.orders === 0
           ? "Every order on the books is attached to an account."
-          : `${guests.orders} guest ${guests.orders === 1 ? "order" : "orders"} worth ${formatCents(
+          : `${guests.orders} guest ${guests.orders === 1 ? "order" : "orders"} worth ${formatStoredCents(
               guests.revenueCents,
             )} sit outside this list — a guest checkout leaves no account to count against.`}{" "}
-        Order counts and lifetime value exclude cancelled and refunded orders.
+        Order counts and lifetime value count paid orders only, less refunds. {CUSTOMERS_PER_PAGE} to
+        a page.
       </Footnote>
     </>
   );

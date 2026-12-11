@@ -1,4 +1,4 @@
-/* Fahrenheit Tire — TireSpec.
+/* BandB — TireSpec.
    The authored bridge between three photos of a real tire and the procedural
    model in tire-model.js.
 
@@ -63,7 +63,7 @@ export interface TreadSpec {
 }
 
 export interface SidewallSpec {
-  /** Always `FAHRENHEIT` — no real manufacturer names or logos, ever. */
+  /** Always `BANDB` — no real manufacturer names or logos, ever. */
   brandText: string;
   /** Programme code moulded under the size, e.g. `TORCH W-1`. */
   programmeCode: string;
@@ -126,7 +126,7 @@ export const DEFAULT_OUTPUT: OutputSpec = {
 
 export const DEFAULT_EXTRA_MARKS: readonly string[] = ["M+S", "TUBELESS"] as const;
 
-export const BRAND_TEXT = "FAHRENHEIT";
+export const BRAND_TEXT = "BANDB";
 
 /** Long edge of a baked still, in device pixels. */
 export const STILL_LONG_EDGE = 2048;
@@ -521,7 +521,7 @@ export function lintTireSpec(spec: TireSpec): string[] {
   if (spec.sidewall.brandText !== BRAND_TEXT) {
     warnings.push(
       `sidewall.brandText is ${JSON.stringify(spec.sidewall.brandText)}. No real manufacturer ` +
-        `names or logos go on a Fahrenheit tire — ${BRAND_TEXT} and the TORCH programme codes are the only marks.`,
+        `names or logos go on a BandB tire — ${BRAND_TEXT} and the TORCH programme codes are the only marks.`,
     );
   }
 

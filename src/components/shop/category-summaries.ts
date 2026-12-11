@@ -3,9 +3,16 @@
  * catalogue, which reads the database.
  *
  * Kept apart from categories.ts so the client-side finder and menus can import
- * the category copy without dragging better-sqlite3 into the browser bundle.
- * Server components load these numbers and pass them down as plain props.
+ * the category copy without dragging the database client into the browser
+ * bundle. Server components load these numbers and pass them down as plain
+ * props.
+ *
+ * Both loaders are React `cache()`d: the shop layout's menu and the home page
+ * each ask for the summaries, and one request should compute them once (they
+ * share loadTires' single read either way).
  */
+
+import { cache } from "react";
 
 import { loadTires } from "./catalogue";
 import { CATEGORIES, categoryHref, type CategoryInfo } from "./categories";
@@ -22,7 +29,7 @@ export type CategorySummary = CategoryInfo & {
   severeSnow: number;
 };
 
-export async function loadCategorySummaries(): Promise<CategorySummary[]> {
+export const loadCategorySummaries = cache(async (): Promise<CategorySummary[]> => {
   const tires = await loadTires();
 
   return CATEGORIES.map((category) => {
@@ -40,13 +47,13 @@ export async function loadCategorySummaries(): Promise<CategorySummary[]> {
       severeSnow: inCategory.filter((tire) => tire.severeSnow).length,
     };
   });
-}
+});
 
 /**
  * The sizes people actually buy, most-fitted first — offered as one-tap
  * shortcuts so nobody has to type a size they only half remember.
  */
-export async function loadPopularSizes(limit = 8): Promise<string[]> {
+export const loadPopularSizes = cache(async (limit: number = 8): Promise<string[]> => {
   const tires = await loadTires();
   const score = new Map<string, number>();
   for (const tire of tires) {
@@ -58,4 +65,4 @@ export async function loadPopularSizes(limit = 8): Promise<string[]> {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, limit)
     .map(([size]) => size);
-}
+});

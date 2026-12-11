@@ -8,30 +8,73 @@ import { cn } from "@/lib/cn";
 
 import { AdminNav } from "./AdminNav";
 
+/** What the deployment is doing, said in the shell on every page (P-004). */
+export type AdminModeLine = {
+  /** salesMode(): null is a deployment that does not know who holds price and stock. */
+  sales: "kaissa" | "standalone" | "demo" | null;
+  /** paymentMode(): null is one that does not know how customers pay. */
+  payment: "pay_in_store" | "card" | null;
+  /** checkBoot() problem count, for the owner only; null for staff. */
+  problems: number | null;
+};
+
+const SALES_WORDS: Record<NonNullable<AdminModeLine["sales"]>, string> = {
+  kaissa: "Kaissa holds price and stock",
+  standalone: "Website holds price and stock",
+  demo: "Demo data — nothing is real",
+};
+
+const PAYMENT_WORDS: Record<NonNullable<AdminModeLine["payment"]>, string> = {
+  pay_in_store: "Reserve online, pay at the counter",
+  card: "Card payments",
+};
+
 /**
  * The admin frame: a hairline status bar, the section rail, and a 1400px
  * measure. Denser than the storefront — 12px labels, tighter gutters — but the
  * same Void → Panel → Panel-2 value steps and the same chamfered surfaces. No
  * shadow separates anything from anything; the 1px Edge rule does.
+ *
+ * Under the bar, one line says how this deployment runs — who holds price and
+ * stock, how customers pay — so nobody fits tires on the assumption they were
+ * paid for online. In the hosted demo it also carries the DEMO mark and, when
+ * the demo let this person in without an authenticator, says so: the waiver
+ * is allowed only if it is visible (session.ts isTwoFactorWaived).
  */
 export function AdminShell({
   user,
+  demo,
+  twoFactorWaived,
+  mode,
   children,
 }: {
   user: SessionUser;
+  /** isDemo(): the seeded demo shop. */
+  demo: boolean;
+  /** twoFactorWaivedForCurrentUser(): this person is in only because the demo skips the second factor. */
+  twoFactorWaived: boolean;
+  mode: AdminModeLine;
   children: ReactNode;
 }) {
+  const isOwner = user.role === "owner";
+  const problems = mode.problems ?? 0;
+
   return (
     <div className="min-h-screen bg-void">
       <header className="sticky top-0 z-20 border-b border-edge bg-void">
         <div className="mx-auto flex h-[64px] max-w-[1400px] items-center justify-between gap-s-4 px-s-4 lg:px-s-7">
           <div className="flex items-center gap-s-4">
-            <Link href="/admin" className="flex items-center" aria-label="Fahrenheit Tire admin">
+            <Link href="/admin" className="flex items-center" aria-label="BandB admin">
               <Logo variant="horizontal" size={22} title={null} />
             </Link>
             <span className="hidden font-mono text-mono-label uppercase text-steel sm:inline">
               Ops console
             </span>
+            {demo && (
+              <span className="chamfer-7 border border-torch px-[8px] py-[2px] font-mono text-[10px] uppercase tracking-[0.14em] text-torch">
+                Demo
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-s-4">
@@ -58,9 +101,41 @@ export function AdminShell({
         </div>
       </header>
 
+      <div className="border-b border-edge bg-panel">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-s-5 gap-y-s-1 px-s-4 py-s-2 font-mono text-[11px] uppercase leading-[16px] tracking-[0.12em] text-steel lg:px-s-7">
+          <span>
+            Sales <span className="text-chrome">{mode.sales == null ? "not configured" : SALES_WORDS[mode.sales]}</span>
+          </span>
+          <span>
+            Payment{" "}
+            <span className="text-chrome">{mode.payment == null ? "not configured" : PAYMENT_WORDS[mode.payment]}</span>
+          </span>
+          {isOwner && problems > 0 && (
+            <Link
+              href="/admin/integrations"
+              className="text-torch underline-offset-4 transition-colors hover:text-chrome hover:underline"
+            >
+              {problems} setup {problems === 1 ? "problem" : "problems"} →
+            </Link>
+          )}
+        </div>
+        {twoFactorWaived && (
+          <div className="border-t border-edge">
+            <p
+              role="note"
+              className="mx-auto flex max-w-[1400px] items-center gap-s-3 px-s-4 py-s-2 text-small text-chrome lg:px-s-7"
+            >
+              <span aria-hidden="true" className="h-[14px] w-[2px] shrink-0 bg-torch" />
+              Two-step sign-in is off on this demo. A live shop asks every owner and staff member for a code
+              from their authenticator app at each sign-in.
+            </p>
+          </div>
+        )}
+      </div>
+
       <div className="mx-auto flex max-w-[1400px] flex-col gap-s-5 px-s-4 py-s-5 lg:flex-row lg:gap-s-7 lg:px-s-7 lg:py-s-6">
         <aside className="lg:w-[176px] lg:shrink-0">
-          <AdminNav />
+          <AdminNav isOwner={isOwner} />
         </aside>
         <main className="min-w-0 flex-1 pb-s-9">{children}</main>
       </div>

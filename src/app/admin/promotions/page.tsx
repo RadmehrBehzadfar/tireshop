@@ -27,7 +27,7 @@ import {
 import { PROMOTION_TYPE_ORDER, listPromotions, type PromotionSummary } from "@/lib/admin/queries";
 import { formatDay } from "@/lib/admin/time";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { formatStoredCents } from "@/lib/admin/status";
 
 /**
  * Every discount the shop runs, read in the order they matter.
@@ -136,7 +136,7 @@ export default async function PromotionsPage({
         />
         <StatTile
           label="Discount given away"
-          value={formatCents(totals.givenAwayCents)}
+          value={formatStoredCents(totals.givenAwayCents)}
           hint="Across every order, cancelled ones included."
         />
         <StatTile
@@ -324,10 +324,10 @@ function PromotionRow({
       </TD>
 
       <MoneyTD muted={row.givenAwayCents === 0}>
-        {row.givenAwayCents === 0 ? "—" : `−${formatCents(row.givenAwayCents)}`}
+        {row.givenAwayCents === 0 ? "—" : `−${formatStoredCents(row.givenAwayCents)}`}
         {row.attributedRevenueCents > 0 && (
           <span className="mt-s-1 block text-[11px] text-steel">
-            on {formatCents(row.attributedRevenueCents)}
+            on {formatStoredCents(row.attributedRevenueCents)}
           </span>
         )}
       </MoneyTD>

@@ -1,3 +1,4 @@
+import { Odometer } from "@/components/motion/Odometer";
 import type { ReactNode } from "react";
 
 import { Rule } from "@/components/ui";
@@ -79,9 +80,11 @@ export function PriceSummary({
 
       <div className="flex items-baseline justify-between gap-s-4">
         <span className="font-display text-subhead text-chrome uppercase">Total</span>
-        <span className="font-mono text-[24px] leading-[28px] font-medium tracking-[0.01em] text-chrome tabular-nums">
-          {formatCents(price.totalCents)}
-        </span>
+        <Odometer
+          key={price.totalCents}
+          value={formatCents(price.totalCents)}
+          className="font-mono text-[24px] leading-[28px] font-medium tracking-[0.01em] text-chrome tabular-nums"
+        />
       </div>
 
       {price.installationCents > 0 ? (

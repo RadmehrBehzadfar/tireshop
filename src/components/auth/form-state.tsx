@@ -15,6 +15,14 @@ export type AuthFormState = {
   fieldErrors: Record<string, string[]>;
   /** Values echoed back so a failed submit does not empty the form. Never a password. */
   values: Record<string, string>;
+  /**
+   * A confirmation rather than a complaint: "a reset link is on its way",
+   * "your password has been changed". Separate from `formError` so the forms
+   * can style success and failure differently, and so an action that must
+   * reveal nothing — the password-reset request — can return the same notice
+   * whether or not the address exists.
+   */
+  notice?: string;
 };
 
 export const EMPTY_AUTH_STATE: AuthFormState = {

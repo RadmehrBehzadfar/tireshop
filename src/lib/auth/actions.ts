@@ -2,35 +2,49 @@
 
 /**
  * Server actions for sign in, register, sign out and the one account write
- * the customer area offers (choosing a default vehicle).
+ * the customer area offers here (choosing a default vehicle).
  *
  * Every action re-derives the caller from the session cookie. Nothing here
  * trusts a hidden field, an id in a form, or the client at all.
+ *
+ * Every export of this file is a POST endpoint, so it exports nothing but the
+ * actions themselves; helpers live in ./sign-in.ts and ./register.ts.
  */
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 
 import type { AuthFormState } from "@/components/auth/form-state";
 import { db, users, vehicles } from "@/db";
+import { log } from "@/lib/platform/log";
+
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   burnPasswordTiming,
   hashPassword,
   verifyPassword,
-} from "@/lib/auth/password";
+} from "./password";
+import { sendVerificationEmail } from "./mail";
+import { completeRegistration } from "./register";
 import {
   createSession,
   destroyCurrentSession,
+  isPrivilegedRole,
+  isTwoFactorWaived,
   landingPathFor,
-  requestIp,
+  requestClientIp,
+  requestUserAgent,
   requireUser,
   safeNextPath,
+  secondStepPath,
   type Role,
-} from "@/lib/auth/session";
+} from "./session";
+import { adoptCart, forgetCart } from "./sign-in";
+import { account as accountCaller, attempt, attemptFromIp, retryWording, unknownAccount } from "./throttle";
 
 /* `AuthFormState` — what useActionState holds between submits — is declared in
    @/components/auth/form-state, because a "use server" module may export
@@ -42,63 +56,6 @@ function fail(
   values: Record<string, string>,
 ): AuthFormState {
   return { formError, fieldErrors, values };
-}
-
-/* ────────────────────────────────────────────────────────────────────────────
-   Login rate limiting
-
-   In-process, deliberately: this is a single-node demo running off one SQLite
-   file, so a Map is the honest implementation and a Redis dependency would be
-   theatre. Behind more than one instance this must move to shared storage —
-   ten attempts per instance is not ten attempts.
-
-   Keyed on email + IP together so that one attacker cannot lock a real
-   customer out of their own account by hammering it from elsewhere, and one
-   IP cannot walk the whole user list from a single address.
-   ──────────────────────────────────────────────────────────────────────────*/
-
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_MAX_ATTEMPTS = 10;
-/** Cap on distinct keys held, so a flood of unique emails cannot grow the map forever. */
-const LOGIN_BUCKET_CAP = 5000;
-
-type Bucket = { count: number; resetAt: number };
-
-// Survives Next's HMR module reloads, which would otherwise hand an attacker
-// a fresh allowance on every file save in development.
-const globalForRateLimit = globalThis as unknown as {
-  __fahrenheitLoginAttempts?: Map<string, Bucket>;
-};
-const loginAttempts: Map<string, Bucket> =
-  globalForRateLimit.__fahrenheitLoginAttempts ?? new Map();
-globalForRateLimit.__fahrenheitLoginAttempts = loginAttempts;
-
-function sweepExpiredBuckets(now: number): void {
-  for (const [key, bucket] of loginAttempts) {
-    if (bucket.resetAt <= now) loginAttempts.delete(key);
-  }
-}
-
-/** Minutes left in the lockout, or 0 if the caller may try again. */
-function loginLockoutMinutes(key: string, now: number): number {
-  const bucket = loginAttempts.get(key);
-  if (!bucket || bucket.resetAt <= now) return 0;
-  if (bucket.count < LOGIN_MAX_ATTEMPTS) return 0;
-  return Math.max(1, Math.ceil((bucket.resetAt - now) / 60_000));
-}
-
-function recordFailedLogin(key: string, now: number): void {
-  const bucket = loginAttempts.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    if (loginAttempts.size >= LOGIN_BUCKET_CAP) sweepExpiredBuckets(now);
-    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return;
-  }
-  bucket.count += 1;
-}
-
-function clearLoginAttempts(key: string): void {
-  loginAttempts.delete(key);
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -117,7 +74,7 @@ const loginSchema = z.object({
   email: emailField,
   // No length rule on the login form: telling an attacker the password policy
   // at the door is free information, and a legacy password may predate it.
-  password: z.string().min(1, "Enter your password."),
+  password: z.string().min(1, "Enter your password.").max(MAX_PASSWORD_LENGTH * 4),
 });
 
 const registerSchema = z
@@ -155,6 +112,19 @@ function text(formData: FormData, key: string): string {
    Sign in
    ──────────────────────────────────────────────────────────────────────────*/
 
+/**
+ * The one answer to every failed sign-in: unknown address, wrong password,
+ * closed account, and an account whose address has not been confirmed yet.
+ * The last must read the same as the others, or "register X with password P,
+ * then sign in with P" would say whether X already had an account (P-045).
+ */
+const NO_MATCH =
+  "That email and password do not match an account we can sign you in to. Just signed up? Open the link we emailed you first.";
+
+function lockedOut(retryAfterSeconds: number, echo: Record<string, string>): AuthFormState {
+  return fail(`Too many sign-in attempts. Try again ${retryWording(retryAfterSeconds)}.`, {}, echo);
+}
+
 export async function loginAction(
   _previous: AuthFormState,
   formData: FormData,
@@ -169,17 +139,14 @@ export async function loginAction(
   }
 
   const { email, password } = parsed.data;
-  const now = Date.now();
-  const key = `${email}|${await requestIp()}`;
 
-  const lockedFor = loginLockoutMinutes(key, now);
-  if (lockedFor > 0) {
-    return fail(
-      `Too many sign-in attempts. Try again in ${lockedFor} minute${lockedFor === 1 ? "" : "s"}.`,
-      {},
-      echo,
-    );
-  }
+  /* Two limits, both in the shared database counter (P-043): one per IP across
+     every address it tries (password spraying), one per account across every
+     IP trying it (a distributed guess at one password — the owner's, say).
+     Both count every attempt, success or not, so parallel requests cannot
+     slip past between a check and an increment. */
+  const ipGate = await attemptFromIp("login-ip", await requestClientIp());
+  if (!ipGate.allowed) return lockedOut(ipGate.retryAfterSeconds, echo);
 
   const [account] = await db
     .select({
@@ -187,32 +154,81 @@ export async function loginAction(
       role: users.role,
       passwordHash: users.passwordHash,
       passwordSalt: users.passwordSalt,
+      deletedAt: users.deletedAt,
+      totpEnabledAt: users.totpEnabledAt,
+      emailVerifiedAt: users.emailVerifiedAt,
     })
     .from(users)
     .where(eq(sql`lower(${users.email})`, email))
     .limit(1);
 
+  // An address with no account gets an account-shaped bucket too, or the
+  // lockout message would appear only for real accounts.
+  const accountGate = await attempt(
+    "login-account",
+    account ? accountCaller(account.id) : unknownAccount(email),
+  );
+  if (!accountGate.allowed) return lockedOut(accountGate.retryAfterSeconds, echo);
+
   if (!account) {
     // Same wall-clock cost as a real account, so response time does not say
     // whether the email exists.
     await burnPasswordTiming(password);
-    recordFailedLogin(key, now);
-    return fail("That email and password do not match an account.", {}, echo);
+    return fail(NO_MATCH, {}, echo);
   }
 
-  const ok = await verifyPassword(password, account);
-  if (!ok) {
-    recordFailedLogin(key, now);
-    return fail("That email and password do not match an account.", {}, echo);
-  }
+  if (!(await verifyPassword(password, account))) return fail(NO_MATCH, {}, echo);
 
-  clearLoginAttempts(key);
-
-  await db.update(users).set({ lastLoginAt: now, updatedAt: now }).where(eq(users.id, account.id));
-  await createSession(account.id);
+  /* A closed account keeps its row, because the orders hanging off it are
+     records the shop has to keep — but it can never sign in again. Checked
+     AFTER the password so the wording cannot be used to discover which
+     addresses once had accounts. (Its email is a tombstone anyway.) */
+  if (account.deletedAt !== null) return fail(NO_MATCH, {}, echo);
 
   const role: Role = account.role === "owner" || account.role === "staff" ? account.role : "customer";
+
+  /* A customer account is not finished until its address is confirmed with
+     the emailed link AND this password (./links.ts). Until then it signs in
+     to nothing, with the same words as a wrong password. The right password
+     is proof enough of being the person who signed up, so a fresh link goes
+     to the address after the response (capped per account, so this cannot
+     flood the mailbox). Owner and staff accounts are made by the shop and
+     answer to their second factor instead. */
+  if (role === "customer" && account.emailVerifiedAt === null) {
+    const userId = account.id;
+    const address = await requestClientIp();
+    after(async () => {
+      try {
+        const cap = await attempt("verify-resend", accountCaller(userId));
+        if (cap.allowed) await sendVerificationEmail(userId, { ip: address });
+      } catch (error) {
+        log.error("auth.verify_resend_failed", error, { userId });
+      }
+    });
+    return fail(NO_MATCH, {}, echo);
+  }
+
+  const now = Date.now();
+  await db.update(users).set({ lastLoginAt: now, updatedAt: now }).where(eq(users.id, account.id));
+
+  // Whatever this browser was signed in as before, it is not any more.
+  await destroyCurrentSession();
+
   const next = safeNextPath(text(formData, "next"));
+
+  /* Owner and staff: the password is only the first half. The session this
+     makes can do nothing but reach the second step (decision 11). The hosted
+     demo lets its seeded, never-enrolled admins straight in; production never
+     does. */
+  const totpEnabled = account.totpEnabledAt !== null;
+  if (isPrivilegedRole(role) && !(isTwoFactorWaived() && !totpEnabled)) {
+    await createSession(account.id, { mfaPending: true });
+    revalidatePath("/", "layout");
+    redirect(secondStepPath(totpEnabled, next));
+  }
+
+  await createSession(account.id);
+  await adoptCart(account.id);
 
   // Drop the client-side router cache. Without this, pages rendered for the
   // signed-out visitor can still be served from the browser's cache after
@@ -227,6 +243,16 @@ export async function loginAction(
 /* ────────────────────────────────────────────────────────────────────────────
    Register
    ──────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * What every registration is told. True for a new address (a confirmation
+ * link is on its way) and for an existing one (a "you already have an account"
+ * note is on its way) — P-045. It promises no sign-in: a new account cannot
+ * sign in until the link is used, which is what keeps the NEXT request from
+ * telling the two cases apart either.
+ */
+const REGISTERED =
+  "Check your email to finish. We have sent a message to that address. Open the link in it and enter the password you just chose to finish creating your account.";
 
 export async function registerAction(
   _previous: AuthFormState,
@@ -254,52 +280,41 @@ export async function registerAction(
 
   const { name, email, password, phone, marketingOptIn } = parsed.data;
 
-  const [existing] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(sql`lower(${users.email})`, email))
-    .limit(1);
-
-  if (existing) {
+  /* A real person registers once. Five in an hour from one address is already
+     somebody running a script, and unthrottled registration is how a mailing
+     list gets stuffed with addresses that never asked for anything. Every
+     registration counts, successful or not (P-044). */
+  const address = await requestClientIp();
+  const gate = await attemptFromIp("register", address);
+  if (!gate.allowed) {
     return fail(
-      null,
-      { email: ["An account already uses that email address. Sign in instead."] },
+      `Too many accounts created from here. Try again ${retryWording(gate.retryAfterSeconds)}.`,
+      {},
       echo,
     );
   }
 
+  // The expensive part happens on every path, so the response time is the same.
   const credential = await hashPassword(password);
-  const now = Date.now();
+  const userAgent = await requestUserAgent();
 
-  const [created] = await db
-    .insert(users)
-    .values({
-      email,
-      name,
-      passwordHash: credential.passwordHash,
-      passwordSalt: credential.passwordSalt,
-      // Role is hardcoded, never taken from the form. A registration endpoint
-      // that reads a role out of a POST body is how a shop gets an owner
-      // account it did not create.
-      role: "customer",
-      accountType: "retail",
-      phone,
-      marketingOptIn,
-      lastLoginAt: now,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning({ id: users.id });
+  after(async () => {
+    try {
+      await completeRegistration({
+        name,
+        email,
+        phone,
+        marketingOptIn,
+        credential,
+        ip: address,
+        userAgent,
+      });
+    } catch (error) {
+      log.error("auth.register_failed", error);
+    }
+  });
 
-  if (!created) {
-    return fail("Something went wrong creating that account. Try again.", {}, echo);
-  }
-
-  await createSession(created.id);
-
-  const next = safeNextPath(text(formData, "next"));
-  revalidatePath("/", "layout");
-  redirect(next ?? "/account");
+  return { formError: null, fieldErrors: {}, values: { email }, notice: REGISTERED };
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -309,6 +324,8 @@ export async function registerAction(
 export async function logoutAction(): Promise<void> {
   // Deletes the row as well as the cookie, so a copied cookie value is dead.
   await destroyCurrentSession();
+  // And the basket: the next person at this browser is somebody else (P-047).
+  await forgetCart();
   // Purge the router cache too, or the back button can still paint the
   // account pages this session just tore down.
   revalidatePath("/", "layout");
@@ -323,6 +340,10 @@ export async function logoutAction(): Promise<void> {
  * Mark one saved vehicle as the default. The vehicle id comes off the form,
  * so the ownership check is part of the UPDATE's WHERE clause — a forged id
  * matches zero rows instead of moving somebody else's flag.
+ *
+ * In one transaction, target first (P-078): the others are cleared only once
+ * the chosen row is known to be the caller's, so a stale or forged id can
+ * never leave the account with no default.
  */
 export async function setDefaultVehicleAction(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -333,15 +354,19 @@ export async function setDefaultVehicleAction(formData: FormData): Promise<void>
   const vehicleId = parsed.data;
   const now = Date.now();
 
-  await db
-    .update(vehicles)
-    .set({ isDefault: false, updatedAt: now })
-    .where(and(eq(vehicles.userId, user.id), eq(vehicles.isDefault, true)));
+  await db.transaction(async (tx) => {
+    const chosen = await tx
+      .update(vehicles)
+      .set({ isDefault: true, updatedAt: now })
+      .where(and(eq(vehicles.id, vehicleId), eq(vehicles.userId, user.id)))
+      .returning({ id: vehicles.id });
+    if (chosen.length === 0) return;
 
-  await db
-    .update(vehicles)
-    .set({ isDefault: true, updatedAt: now })
-    .where(and(eq(vehicles.id, vehicleId), eq(vehicles.userId, user.id)));
+    await tx
+      .update(vehicles)
+      .set({ isDefault: false, updatedAt: now })
+      .where(and(eq(vehicles.userId, user.id), ne(vehicles.id, vehicleId), eq(vehicles.isDefault, true)));
+  });
 
   revalidatePath("/account/vehicles");
   revalidatePath("/account");

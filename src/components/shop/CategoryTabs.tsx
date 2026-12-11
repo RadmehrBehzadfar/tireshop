@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ViewTransition } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -118,10 +119,12 @@ export function CategoryTabs({
                   {/* The non-colour marker: a bar that only the current tab has,
                       like the underline under the current page in the header. */}
                   {tab.active ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-s-3 bottom-0 left-s-3 h-[2px] bg-torch"
-                    />
+                    <ViewTransition name="category-tab-bar" share="tab-glide" default="none">
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-s-3 bottom-0 left-s-3 h-[2px] bg-torch"
+                      />
+                    </ViewTransition>
                   ) : null}
                 </span>
               </Link>

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
-import { formatCents } from "@/lib/money";
+import { formatStoredCents } from "@/lib/admin/status";
 
 /**
  * Charts, drawn by hand in SVG.
@@ -45,7 +45,7 @@ function formatAxis(value: number, format: ValueFormat): string {
 }
 
 function formatExact(value: number, format: ValueFormat): string {
-  return format === "count" ? String(Math.round(value)) : formatCents(Math.round(value));
+  return format === "count" ? String(Math.round(value)) : formatStoredCents(Math.round(value));
 }
 
 /** Round an axis maximum up to something a human would have chosen. */

@@ -20,18 +20,21 @@
  * gate; the sale itself re-reads availability fresh.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or, type SQL } from "drizzle-orm";
 import { cookies } from "next/headers";
 
 import { brands, cartLines, carts, db, products } from "@/db";
 import { availabilityForDisplay, type LiveAvailability } from "@/lib/kaissa/availability";
 import { availabilityBadge, maxOrderQty } from "@/lib/kaissa/badge";
-import { isKaissaEnabled, shopSettings } from "@/lib/kaissa/config";
+import { shopSettings } from "@/lib/kaissa/config";
 import { sumCents, taxOn } from "@/lib/money";
+import { log } from "@/lib/platform/log";
+import { salesMode } from "@/lib/platform/settings";
 
+import { brandLabel } from "./catalogue";
 import type { FulfilmentChoice } from "./fulfilment";
 
-import { getSession, priceCart, type CartLineInput, type PriceResult } from "./integrations";
+import { getSession, priceCart, type CartLineInput, type PriceResult, type SessionUser } from "./integrations";
 
 export const CART_COOKIE = "fh_cart";
 
@@ -84,7 +87,8 @@ export type CartLineView = {
   kind: "tire" | "service";
   category: string;
   brandSlug: string | null;
-  brandName: string | null;
+  /** Never null, and never the shop's own name for a tire that has no brand: see brandLabel. */
+  brandName: string;
   qty: number;
   unitPriceCents: number;
   unit: string;
@@ -208,7 +212,7 @@ async function loadLines(cartId: number): Promise<CartLineView[]> {
     kind: row.kind === "service" ? "service" : "tire",
     category: row.category,
     brandSlug: row.brandSlug,
-    brandName: row.brandName,
+    brandName: brandLabel(row.brandName),
     qty: row.qty,
     // The cart line holds the price the shopper was shown; a later catalogue
     // change must not silently reprice a basket that is already open. It is
@@ -227,11 +231,19 @@ async function loadLines(cartId: number): Promise<CartLineView[]> {
 
 /* ──────────────────────────────────────────────────── the Kaissa overlay ── */
 
+/* Kaissa's prices and stock apply only when Kaissa is what the shop sells
+   through. Checkout decides the same way (src/app/(shop)/checkout/policy.ts):
+   credentials lying around with SALES_MODE=standalone must not half-switch the
+   cart to Kaissa while checkout sells from local stock. */
+function kaissaSells(): boolean {
+  return salesMode() === "kaissa";
+}
+
 /** The SKU the mount-and-balance line uses online. Null when it cannot be sold. */
 export function installServiceSku(): string | null {
   // In Kaissa mode the shop decides: an install service it has not published
   // on the web channel would be refused as an unknown SKU.
-  return isKaissaEnabled() ? shopSettings().installServiceSku : SERVICE_SKU.install;
+  return kaissaSells() ? shopSettings().installServiceSku : SERVICE_SKU.install;
 }
 
 /** A live availability row in the shape a cart line carries. */
@@ -338,19 +350,55 @@ function undiscountedPrice(lines: CartLineView[]): PriceResult {
   };
 }
 
+/* ─────────────────────────────────────────────────────── whose cart it is ── */
+
+/**
+ * The WHERE clause that says whose cart a request may see (P-047).
+ *
+ * The cookie alone is not enough: it survives signing out, so on a shared
+ * browser — a family PC, the counter kiosk — the next person would open the
+ * previous customer's basket, edit it, and could check it out. So:
+ *
+ *   signed in   a cart that belongs to nobody yet (the one being adopted at
+ *               sign-in) or to this customer
+ *   guest       only a cart that belongs to nobody
+ *
+ * A customer's own cart is therefore invisible once they sign out, even to a
+ * browser that still holds its cookie. Every lookup of a cart by its cookie
+ * token must include this.
+ */
+export function cartIdentityFilter(customerId: number | null): SQL {
+  return customerId == null
+    ? isNull(carts.userId)
+    : (or(isNull(carts.userId), eq(carts.userId, customerId)) as SQL);
+}
+
+/**
+ * The active cart this cookie token opens for this person, or null. For
+ * server actions that need the row itself: the cart page and the header go
+ * through readCart and cartItemCount, which use the same test.
+ */
+export async function findActiveCart(
+  token: string,
+  customerId: number | null,
+): Promise<typeof carts.$inferSelect | null> {
+  const [cart] = await db
+    .select()
+    .from(carts)
+    .where(and(eq(carts.token, token), eq(carts.status, "active"), cartIdentityFilter(customerId)))
+    .limit(1);
+  return cart ?? null;
+}
+
 /** Read the current cart. Never creates one, never sets a cookie. */
 export async function readCart(): Promise<CartView> {
   const token = await readCartToken();
   if (!token) return EMPTY_CART;
 
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(and(eq(carts.token, token), eq(carts.status, "active")))
-    .limit(1);
-
+  const session = await getSession();
+  const cart = await findActiveCart(token, session?.id ?? null);
   if (!cart) return EMPTY_CART;
-  return hydrate(cart);
+  return hydrate(cart, session);
 }
 
 /**
@@ -361,15 +409,15 @@ export async function readCart(): Promise<CartView> {
 export async function readCartById(cartId: number): Promise<CartView> {
   const [cart] = await db.select().from(carts).where(eq(carts.id, cartId)).limit(1);
   if (!cart) return EMPTY_CART;
-  return hydrate(cart);
+  return hydrate(cart, await getSession());
 }
 
-async function hydrate(cart: typeof carts.$inferSelect): Promise<CartView> {
+async function hydrate(cart: typeof carts.$inferSelect, session: SessionUser | null): Promise<CartView> {
   const rawLines = await loadLines(cart.id);
   const couponCodes = parseCodes(cart.couponCodes);
 
   const overlay =
-    isKaissaEnabled() && rawLines.length > 0 ? await applyKaissaAvailability(rawLines) : null;
+    kaissaSells() && rawLines.length > 0 ? await applyKaissaAvailability(rawLines) : null;
   const lines = overlay?.lines ?? rawLines;
 
   const tireCount = lines
@@ -392,8 +440,6 @@ async function hydrate(cart: typeof carts.$inferSelect): Promise<CartView> {
 
   if (lines.length === 0) return base;
 
-  const session = await getSession();
-
   try {
     const price = await priceCart({
       lines: toPricingInput(lines),
@@ -403,9 +449,9 @@ async function hydrate(cart: typeof carts.$inferSelect): Promise<CartView> {
     });
     return { ...base, price };
   } catch (error) {
-    // A pricing failure must never blank the cart page mid-demo, and it must
-    // never invent a cheaper number either.
-    console.error("priceCart failed; falling back to undiscounted totals", error);
+    // A pricing failure must never blank the cart page, and it must never
+    // invent a cheaper number either. Checkout refuses a degraded cart.
+    log.error("cart.pricing_failed", error, { cartId: cart.id });
     return { ...base, price: undiscountedPrice(lines), degraded: true };
   }
 }
@@ -414,10 +460,11 @@ async function hydrate(cart: typeof carts.$inferSelect): Promise<CartView> {
 export async function cartItemCount(): Promise<number> {
   const token = await readCartToken();
   if (!token) return 0;
+  const session = await getSession();
   const [cart] = await db
     .select({ id: carts.id })
     .from(carts)
-    .where(and(eq(carts.token, token), eq(carts.status, "active")))
+    .where(and(eq(carts.token, token), eq(carts.status, "active"), cartIdentityFilter(session?.id ?? null)))
     .limit(1);
   if (!cart) return 0;
   const rows = await db

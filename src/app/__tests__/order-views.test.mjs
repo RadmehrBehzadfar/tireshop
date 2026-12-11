@@ -87,7 +87,9 @@ describe("confirmation page: a reference buys the order, not the customer", () =
   });
 
   test("a reference the storefront did not issue still opens only for its own customer", () => {
-    assert.match(confirmation, /const selfIssued = reference\.startsWith\("FH-"\)/);
+    // P-080: a reference alone opens nothing. A guest needs the token from their own link.
+    assert.match(confirmation, /await confirmationPermission\(\{ reference, key, session \}\)/);
+    assert.doesNotMatch(confirmation, /startsWith\("F[HT]-"\)/);
     assert.match(confirmation, /if \(!permitted\) notFound\(\);/);
   });
 });
@@ -109,8 +111,9 @@ describe("admin order page: the recycling fee is money to collect", () => {
     assert.match(adminOrder, /line\.kind === "tire"/);
     assert.match(bill[1], /ecoFeeToCollectCents > 0 \?/);
     assert.match(bill[1], /to collect in store/);
-    assert.match(bill[1], /formatCents\(ecoFeeToCollectCents\)/);
-    assert.match(bill[1], /formatCents\(ECO_FEE_CENTS_PER_TIRE\)/);
+    // formatStoredCents: the admin's uncapped formatter (src/lib/admin/status.ts).
+    assert.match(bill[1], /format(Stored)?Cents\(ecoFeeToCollectCents\)/);
+    assert.match(bill[1], /format(Stored)?Cents\(ECO_FEE_CENTS_PER_TIRE\)/);
     assert.match(bill[1], /plus HST/);
   });
 

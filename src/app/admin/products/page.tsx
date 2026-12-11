@@ -19,10 +19,15 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { readEnum, readPage, readParam } from "@/components/admin/urls";
-import { LOW_STOCK_THRESHOLD, PRODUCTS_PER_PAGE, listProducts } from "@/lib/admin/queries";
+import {
+  LOW_STOCK_THRESHOLD,
+  PRODUCTS_PER_PAGE,
+  PRODUCT_SOLD_WINDOW_MONTHS,
+  listProducts,
+} from "@/lib/admin/queries";
 import type { ProductSort } from "@/lib/admin/types";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { formatStoredCents } from "@/lib/admin/status";
 
 const PATH = "/admin/products";
 
@@ -155,7 +160,7 @@ export default async function ProductsPage({
         ) : (
           <StatTile
             label="Stock at cost"
-            value={formatCents(result.stockValueCents)}
+            value={formatStoredCents(result.stockValueCents)}
             hint="Landed cost of every active tire on the shelf"
           />
         )}
@@ -326,11 +331,11 @@ export default async function ProductsPage({
 
                   <TD align="right" className="whitespace-nowrap">
                     <span className="block font-mono text-[13px] leading-[18px] text-chrome">
-                      {formatCents(product.priceCents)}
+                      {formatStoredCents(product.priceCents)}
                     </span>
                     {product.compareAtCents != null && (
                       <span className="mt-s-1 block font-mono text-[11px] text-steel line-through">
-                        {formatCents(product.compareAtCents)}
+                        {formatStoredCents(product.compareAtCents)}
                       </span>
                     )}
                   </TD>
@@ -338,7 +343,7 @@ export default async function ProductsPage({
                   {showCost && (
                     <>
                       <MoneyTD muted>
-                        {product.costCents == null ? "—" : formatCents(product.costCents)}
+                        {product.costCents == null ? "—" : formatStoredCents(product.costCents)}
                       </MoneyTD>
                       <TD align="right" mono muted={product.marginBps == null}>
                         {product.marginBps == null ? (
@@ -349,7 +354,7 @@ export default async function ProductsPage({
                               {formatBps(product.marginBps)}
                             </span>
                             <span className="mt-s-1 block text-steel">
-                              {formatCents(product.priceCents - (product.costCents ?? 0))}
+                              {formatStoredCents(product.priceCents - (product.costCents ?? 0))}
                             </span>
                           </>
                         )}
@@ -364,7 +369,7 @@ export default async function ProductsPage({
                   </TD>
 
                   <MoneyTD muted={product.soldCents === 0}>
-                    {product.soldCents === 0 ? "—" : formatCents(product.soldCents)}
+                    {product.soldCents === 0 ? "—" : formatStoredCents(product.soldCents)}
                   </MoneyTD>
                 </TR>
               ))
@@ -383,8 +388,8 @@ export default async function ProductsPage({
       />
 
       <Footnote>
-        {PRODUCTS_PER_PAGE} to a page. Sold and revenue are all-time, cancelled and refunded
-        orders left out. Services are not stocked, so they never count as low or out.
+        {PRODUCTS_PER_PAGE} to a page. Sold and revenue cover the last {PRODUCT_SOLD_WINDOW_MONTHS}{" "}
+        months of paid orders, before HST. Services are not stocked, so they never count as low or out.
         {showCost ? " Cost and margin are owner-only and are not sent to a staff session." : ""}
       </Footnote>
     </>

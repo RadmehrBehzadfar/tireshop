@@ -23,31 +23,32 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { getDashboard, LOW_STOCK_THRESHOLD } from "@/lib/admin/queries";
-import { APPOINTMENT_TYPE_LABELS, ORDER_STATUS_LABELS } from "@/lib/admin/status";
+import { APPOINTMENT_TYPE_LABELS, ORDER_STATUS_LABELS, formatStoredCents } from "@/lib/admin/status";
 import { formatClock, formatDay, formatDayGap, formatDayMedium } from "@/lib/admin/time";
-import { formatCents } from "@/lib/money";
+import { requireRole } from "@/lib/auth/session";
 
 export default async function AdminDashboardPage() {
+  // The query layer checks again. Neither check leans on the other, or on the layout.
+  await requireRole("owner", "staff");
+
   const data = await getDashboard();
 
   const openOrderCount = data.openOrders.reduce((total, row) => total + row.count, 0);
   const openOrderValue = data.openOrders.reduce((total, row) => total + row.valueCents, 0);
-  const swapsDue = data.storageExpiring.filter(
-    (row) => row.status === "ready_for_swap",
-  ).length;
+  const swapsDue = data.storage.swapsDue;
 
   return (
     <>
       <PageHeader
         eyebrow="Dashboard"
         title="The shop, right now"
-        description={`${formatDayMedium(data.now)} · Markham. Revenue figures are order totals including HST, with cancelled and refunded orders left out.`}
+        description={`${formatDayMedium(data.now)} · Markham. Revenue is money taken — paid orders, HST included, less refunds, dated by when they were paid. Reservations still to be paid at the counter are not revenue until they are.`}
       />
 
       <StatGrid columns={4}>
         <StatTile
           label="Today"
-          value={formatCents(data.today.revenueCents)}
+          value={formatStoredCents(data.today.revenueCents)}
           hint={
             data.today.orders === 0
               ? "Nothing rung through yet."
@@ -56,13 +57,13 @@ export default async function AdminDashboardPage() {
         />
         <StatTile
           label={`${data.monthLabel} to date`}
-          value={formatCents(data.monthToDate.revenueCents)}
-          hint={`${data.monthToDate.orders} orders · ${formatCents(data.monthToDate.averageOrderCents)} average`}
+          value={formatStoredCents(data.monthToDate.revenueCents)}
+          hint={`${data.monthToDate.orders} orders · ${formatStoredCents(data.monthToDate.averageOrderCents)} average`}
           accent
         />
         <StatTile
           label="Average order · 30 days"
-          value={formatCents(data.lastThirty.averageOrderCents)}
+          value={formatStoredCents(data.lastThirty.averageOrderCents)}
           hint={
             <Delta
               current={data.lastThirty.revenueCents}
@@ -73,7 +74,7 @@ export default async function AdminDashboardPage() {
         />
         <StatTile
           label="Discount cost · 30 days"
-          value={formatCents(data.lastThirty.discountCents)}
+          value={formatStoredCents(data.lastThirty.discountCents)}
           hint={`${formatBps(data.lastThirty.discountShareBps)} of list price written`}
         />
       </StatGrid>
@@ -82,7 +83,9 @@ export default async function AdminDashboardPage() {
         <StatTile
           label="Open orders"
           value={String(openOrderCount)}
-          hint={`${formatCents(openOrderValue)} not yet fulfilled`}
+          hint={`${formatStoredCents(openOrderValue)} not yet fulfilled · ${
+            data.awaitingPayment.orders
+          } awaiting payment (${formatStoredCents(data.awaitingPayment.valueCents)})`}
         />
         <StatTile
           label="Bays today"
@@ -96,7 +99,7 @@ export default async function AdminDashboardPage() {
         <StatTile
           label="Sets in the rack"
           value={String(data.storage.active + data.storage.readyForSwap)}
-          hint={`${formatCents(data.storage.seasonValueCents)} of season fees · ${formatBps(
+          hint={`${formatStoredCents(data.storage.seasonValueCents)} of season fees · ${formatBps(
             data.storage.autoRenewShareBps,
             0,
           )} auto-renew`}
@@ -104,8 +107,8 @@ export default async function AdminDashboardPage() {
         {data.margin ? (
           <StatTile
             label="Tire margin · 30 days"
-            value={formatCents(data.margin.marginCents)}
-            hint={`${formatBps(data.margin.marginBps)} on ${formatCents(data.margin.revenueCents)} of tires`}
+            value={formatStoredCents(data.margin.marginCents)}
+            hint={`${formatBps(data.margin.marginBps)} on ${formatStoredCents(data.margin.revenueCents)} of tires`}
           />
         ) : (
           <StatTile
@@ -118,14 +121,14 @@ export default async function AdminDashboardPage() {
 
       <Section
         title="Last 30 days"
-        description="Daily order totals. Flat stretches are days with no orders, not missing data."
+        description="Money taken each day, net of refunds. Flat stretches are days with no payments, not missing data."
         className="mt-s-6"
       >
         <ChartFrame
           title={`${formatDay(data.dailyRevenue[0].start)} → ${formatDay(data.now)}`}
-          note={`${data.lastThirty.orders} orders · ${formatCents(
+          note={`${data.lastThirty.orders} orders · ${formatStoredCents(
             data.lastThirty.revenueCents,
-          )} · busiest day ${formatCents(
+          )} · busiest day ${formatStoredCents(
             Math.max(...data.dailyRevenue.map((day) => day.revenueCents)),
           )}`}
         >
@@ -304,9 +307,9 @@ export default async function AdminDashboardPage() {
                     {order.itemQty}
                   </TD>
                   <MoneyTD muted={order.discountCents === 0}>
-                    {order.discountCents === 0 ? "—" : `−${formatCents(order.discountCents)}`}
+                    {order.discountCents === 0 ? "—" : `−${formatStoredCents(order.discountCents)}`}
                   </MoneyTD>
-                  <MoneyTD>{formatCents(order.totalCents)}</MoneyTD>
+                  <MoneyTD>{formatStoredCents(order.totalCents)}</MoneyTD>
                 </TR>
               ))}
             </TBody>
@@ -410,7 +413,7 @@ export default async function AdminDashboardPage() {
                     <TD align="right" mono>
                       {customer.orders}
                     </TD>
-                    <MoneyTD>{formatCents(customer.lifetimeCents)}</MoneyTD>
+                    <MoneyTD>{formatStoredCents(customer.lifetimeCents)}</MoneyTD>
                   </TR>
                 ))}
               </TBody>

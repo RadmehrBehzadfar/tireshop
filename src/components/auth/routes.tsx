@@ -25,4 +25,7 @@ export const ACCOUNT_LINKS: AccountLink[] = [
   { href: "/account/storage", label: "Storage", blurb: "Your sets in our racks" },
   { href: "/account/orders", label: "Orders", blurb: "Every order and invoice" },
   { href: "/account/vehicles", label: "Vehicles", blurb: "Saved fitment" },
+  { href: "/account/addresses", label: "Addresses", blurb: "Where to reach you" },
+  { href: "/account/profile", label: "Details", blurb: "Name, phone, contact preferences" },
+  { href: "/account/security", label: "Security", blurb: "Password, devices, your data" },
 ];

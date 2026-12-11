@@ -7,15 +7,20 @@
  *
  *   const tires = await db.select().from(schema.products)
  *     .where(eq(schema.products.kind, "tire"));
+ *
+ * A client component that needs an enum list must import "@/db/enums" instead:
+ * that module has no imports, whereas this one opens a database connection.
  */
 
-export { db, sqlite, DATABASE_PATH, isDatabaseReady } from "./client";
-export type { Db } from "./client";
+export { db, databaseMode, isDatabaseReady, closeDatabase } from "./client";
+export type { Db, Tx, DatabaseMode } from "./client";
+export { rows, firstRow, affected } from "./rows";
 
 export * as schema from "./schema";
 
-// Table objects and enum constants are also re-exported flat, because most
-// call sites want `products` rather than `schema.products`.
+// Table objects are re-exported flat, because most call sites want `products`
+// rather than `schema.products`. Enum lists and helpers come through the
+// schema's own re-export of ./enums.
 export {
   brands,
   products,
@@ -37,65 +42,26 @@ export {
   coupons,
   promotionRedemptions,
   inventoryMovements,
-  posOutbox,
-  posSyncLog,
   auditLog,
-  // enums + helpers
-  SYNC_STATES,
-  PRODUCT_KINDS,
-  TIRE_CATEGORIES,
-  SERVICE_KINDS,
-  TREAD_PATTERNS,
-  USER_ROLES,
-  ACCOUNT_TYPES,
-  CART_STATUSES,
-  ORDER_STATUSES,
-  FULFILMENT_MODES,
-  STORAGE_STATUSES,
-  APPOINTMENT_TYPES,
-  APPOINTMENT_STATUSES,
-  PROMOTION_TYPES,
-  PROMOTION_STATUSES,
-  PROMOTION_AUDIENCES,
-  RULE_TYPES,
-  RULE_SCOPES,
-  BENEFIT_KINDS,
-  BENEFIT_APPLY_TO,
-  INVENTORY_REASONS,
-  POS_ENTITIES,
-  POS_OPERATIONS,
-  POS_OUTBOX_STATUSES,
-  parseJsonArray,
-  toJsonArray,
-  sizeCodeOf,
-  fullSizeCode,
+  authTokens,
+  chatConversations,
+  chatMessages,
+  kaissaSyncRuns,
+  kaissaListings,
+  payments,
+  kaissaOrders,
+  emailOutbox,
+  refunds,
+  consentEvents,
+  rateLimits,
+  jobRuns,
+  appointmentReferenceSeq,
+  storageReferenceSeq,
 } from "./schema";
 
+export * from "./enums";
+
 export type {
-  SyncState,
-  ProductKind,
-  TireCategory,
-  ServiceKind,
-  TreadPattern,
-  UserRole,
-  AccountType,
-  CartStatus,
-  OrderStatus,
-  FulfilmentMode,
-  StorageStatus,
-  AppointmentType,
-  AppointmentStatus,
-  PromotionType,
-  PromotionStatus,
-  PromotionAudience,
-  RuleType,
-  RuleScope,
-  BenefitKind,
-  BenefitApplyTo,
-  InventoryReason,
-  PosEntity,
-  PosOperation,
-  PosOutboxStatus,
   Brand,
   NewBrand,
   Product,
@@ -120,7 +86,24 @@ export type {
   Coupon,
   PromotionRedemption,
   InventoryMovement,
-  PosOutboxRow,
-  PosSyncLogRow,
   AuditLogRow,
+  AuthTokenRow,
+  RefundRow,
+  ConsentEventRow,
+  RateLimitRow,
+  JobRunRow,
+  ChatConversationRow,
+  NewChatConversation,
+  ChatMessageRow,
+  NewChatMessage,
+  KaissaSyncRun,
+  NewKaissaSyncRun,
+  KaissaListing,
+  NewKaissaListing,
+  Payment,
+  NewPayment,
+  KaissaOrderRow,
+  NewKaissaOrderRow,
+  EmailOutboxRow,
+  NewEmailOutboxRow,
 } from "./schema";

@@ -3,8 +3,8 @@
  *
  * Lives apart from catalogue.ts, which reads the database: the finder and the
  * header size search both need to understand a size in the browser, and
- * importing catalogue.ts from a client component would drag better-sqlite3
- * into the bundle. catalogue.ts re-exports normaliseSize from here.
+ * importing catalogue.ts from a client component would drag the database
+ * driver into the bundle. catalogue.ts re-exports normaliseSize from here.
  */
 
 /**

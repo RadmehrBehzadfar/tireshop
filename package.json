@@ -3,26 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": "22.x"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/build.mjs",
     "start": "next start",
     "lint": "eslint",
-    "db:reset": "node scripts/db-reset.mjs",
-    "db:seed": "node scripts/seed.mjs",
-    "bake": "node scripts/bake-tire.mjs",
-    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=120000 \"src/**/__tests__/*.test.mjs\"",
+    "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/db-migrate.mjs",
+    "db:reset": "node --import ./scripts/lib/register-ts.mjs scripts/db-reset.mjs",
+    "db:seed": "node --import ./scripts/lib/register-ts.mjs scripts/db-seed.mjs",
+    "db:snapshot": "node --import ./scripts/lib/register-ts.mjs scripts/db-snapshot.mjs",
+    "db:create-owner": "node --import ./scripts/lib/register-ts.mjs scripts/create-owner.mjs",
+    "bake": "node scripts/bake-tire.mjs",
     "kaissa:mock": "node scripts/kaissa-mock/server.mjs",
     "kaissa:mock:selftest": "node scripts/kaissa-mock/selftest.mjs",
-    "kaissa:worker": "node scripts/kaissa-worker.mjs"
+    "db:seed-demo": "node --import ./scripts/lib/register-ts.mjs scripts/db-seed-demo.mjs",
+    "db:demo-reset": "node --import ./scripts/lib/register-ts.mjs scripts/db-demo-reset.mjs",
+    "brand": "node --no-warnings scripts/brand-kit.mjs"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.3",
+    "@electric-sql/pglite": "0.5.8",
     "drizzle-orm": "^0.45.2",
     "next": "16.3.4",
+    "postgres": "3.4.9",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "server-only": "^0.0.1",
@@ -31,7 +38,6 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

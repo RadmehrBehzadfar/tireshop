@@ -11,13 +11,14 @@ import type {
   AppointmentType,
   BenefitApplyTo,
   BenefitKind,
+  EmailKind,
   OrderStatus,
   PromotionAudience,
   PromotionStatus,
   PromotionType,
   RuleScope,
   StorageStatus,
-} from "@/db";
+} from "@/db/enums";
 
 /* ────────────────────────────────────────────────────────────────────────────
    The promotion draft
@@ -149,6 +150,12 @@ export type SimulatorCatalogue = {
     sizeCode: string | null;
     priceCents: number;
   }[];
+  /**
+   * Every active product, of which `products` is the first SIMULATOR_PRODUCTS
+   * (rule SKUs and non-tire lines first). Greater than `products.length`
+   * means the pickers are not showing the whole catalogue.
+   */
+  productTotal: number;
   customers: { id: number; name: string; accountType: string; orderCount: number }[];
   codes: string[];
 };
@@ -214,6 +221,14 @@ export type OrderFilters = {
 
 export type CustomerSort = "orders" | "value" | "aov" | "recent" | "name";
 
+export type CustomerFilters = {
+  sort: CustomerSort;
+  query: string;
+  page: number;
+  /** "closed" lists closed (de-identified) accounts. Honoured for the owner only. */
+  view: "open" | "closed";
+};
+
 export type ProductSort = "sku" | "name" | "price" | "stock" | "sold" | "revenue" | "margin";
 
 export type ProductFilters = {
@@ -227,13 +242,26 @@ export type ProductFilters = {
 };
 
 export type StorageFilters = {
-  status: StorageStatus | "all";
+  /** "live" (the default) is every contract holding or about to hold a set. */
+  status: StorageStatus | "live" | "all";
   season: "all" | "winter" | "summer";
   query: string;
+  page: number;
 };
 
 export type AppointmentFilters = {
   window: "upcoming" | "past" | "all";
   type: AppointmentType | "all";
   status: AppointmentStatus | "all";
+  page: number;
+};
+
+export type OutboxFilters = {
+  kind: EmailKind | "all";
+  query: string;
+  page: number;
+};
+
+export type ChatListFilters = {
+  page: number;
 };

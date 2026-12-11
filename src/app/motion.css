@@ -1,0 +1,943 @@
+/* ============================================================
+   MOTION — "machine shop kinetics"
+
+   The design tokens in globals.css say what things look like at
+   rest, and they are locked. This file says how things get there,
+   and every animation here ENDS on those exact values: nothing in
+   this file introduces a colour, a type size or a spacing step.
+
+   The rules, so the next person adds to them instead of around:
+
+   1. Things move like machines. A fast, decisive start and a firm
+      stop. No bounce, no float, no drifting opacity on its own.
+   2. Rotation is the hero. If something can roll, index or turn
+      on an axis, it does that instead of fading.
+   3. Stagger is an indexing sequence, not a ripple: short, even,
+      and capped, so a long list never makes anyone wait.
+   4. Content is visible by default. CSS animations here only ever
+      run FROM a hidden state, and src/components/motion/MotionRoot
+      only hides what is still below the fold. Without JavaScript
+      or without animation support, the page is simply the page.
+   5. prefers-reduced-motion resolves everything to its rest state.
+   ============================================================ */
+
+@theme {
+  /* Fast out, firm stop: the default for anything arriving. */
+  --ease-machined: cubic-bezier(0.16, 1, 0.3, 1);
+  /* In and out: anything travelling under power from A to B. */
+  --ease-torque: cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+:root {
+  --t-press: 120ms;
+  --t-quick: 220ms;
+  --t-base: 480ms;
+  --t-slow: 820ms;
+  --t-reveal: 1100ms;
+}
+
+/* ─────────────────────────────────────────────────────── kinetic type ──
+   See src/components/motion/Kinetic.tsx. Lines and words rise out of a hard
+   mask; the padding gives Archivo's caps room inside a 0.88 line-height, and
+   the matching negative margin keeps the locked line-height at rest. */
+
+.k-line,
+.k-word {
+  overflow: clip;
+  padding-block: 0.14em;
+  margin-block: -0.14em;
+}
+
+.k-line {
+  display: block;
+}
+
+/* Grid items' margins add instead of collapsing, which is what makes each line's
+   padding cancel exactly and leaves the locked line-height untouched. */
+.k-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.k-line > span {
+  display: block;
+  animation: k-press var(--t-reveal) var(--ease-machined) both;
+  animation-delay: calc(var(--i, 0) * 120ms + var(--k-delay, 0ms));
+}
+
+/* Rubber under load. The word arrives compressed on Archivo's width axis and
+   springs back to the locked 100% as it seats, so the rest state is exactly
+   the approved type and no glyph ever overflows while it travels. */
+@keyframes k-press {
+  from {
+    translate: 0 112%;
+    font-stretch: 62%;
+  }
+  60% {
+    font-stretch: 92%;
+  }
+  to {
+    translate: 0 0;
+    font-stretch: 100%;
+  }
+}
+
+.k-word {
+  display: inline-block;
+}
+
+.k-word > span {
+  display: inline-block;
+  animation: k-rise var(--t-slow) var(--ease-machined) both;
+  animation-delay: calc(var(--i, 0) * 45ms + var(--k-delay, 0ms));
+}
+
+@keyframes k-rise {
+  from {
+    translate: 0 112%;
+  }
+}
+
+/* A shop readout: the mono label prints one character at a time, each one
+   flashing Torch as the carriage passes it. There is no cursor element. The
+   flash IS the cursor, so it needs no measuring and it wraps like any text. */
+.k-char {
+  animation: k-tick 150ms linear both;
+  animation-delay: calc(var(--i, 0) * 18ms + var(--k-delay, 0ms));
+}
+
+@keyframes k-tick {
+  0% {
+    opacity: 0;
+    background: transparent;
+  }
+  1%,
+  55% {
+    opacity: 1;
+    background: var(--color-torch);
+    color: var(--color-void);
+  }
+  100% {
+    opacity: 1;
+    background: transparent;
+  }
+}
+
+/* ────────────────────────────────────────────────────────── odometer ──
+   See src/components/motion/Odometer.tsx. Each digit is a strip of 0–9 twice
+   over that rolls to its value, right-most wheel finishing last, the way a
+   mechanical counter does. Nothing but the strip moves. */
+
+.o-digit {
+  display: inline-block;
+  overflow: clip;
+  height: 1em;
+  line-height: 1;
+  vertical-align: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.o-strip {
+  display: flex;
+  flex-direction: column;
+  translate: 0 calc((var(--d) + 10) * -1em);
+  animation: o-roll var(--t-reveal) var(--ease-machined) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--k-delay, 0ms));
+}
+
+.o-strip > span {
+  display: block;
+  height: 1em;
+  line-height: 1;
+}
+
+@keyframes o-roll {
+  from {
+    translate: 0 0;
+  }
+}
+
+/* ────────────────────────────────────────────────── on-mount sequences ── */
+
+.rise {
+  animation: rv-rise var(--t-slow) var(--ease-machined) backwards;
+  animation-delay: var(--k-delay, 0ms);
+}
+
+@keyframes rv-rise {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+
+/* The 2px accent rule draws itself from the left, to its locked 64px. */
+.rule-draw {
+  transform-origin: left center;
+  animation: rule-draw var(--t-slow) var(--ease-torque) backwards;
+  animation-delay: var(--k-delay, 200ms);
+}
+
+@keyframes rule-draw {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Hairline dividers run out from the left edge as a section arrives. */
+.line-draw {
+  position: relative;
+  border-top-color: transparent;
+}
+
+.line-draw::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 1px;
+  background: var(--color-edge);
+  transform-origin: left center;
+  animation: rule-draw var(--t-reveal) var(--ease-torque) backwards;
+  animation-delay: var(--k-delay, 0ms);
+}
+
+/* A page's top-level blocks arrive in order on every navigation. `backwards`
+   only, so nothing keeps a transform after it lands: a lingering transform on
+   an ancestor would break position: sticky and position: fixed underneath. */
+.page-rise > :not([data-rv-off]) {
+  animation: rv-rise var(--t-base) var(--ease-machined) backwards;
+}
+
+.page-rise > :nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.page-rise > :nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.page-rise > :nth-child(n + 4) {
+  animation-delay: 180ms;
+}
+
+/* Every heading on every page draws up out of its own baseline as the page
+   arrives, whether or not anybody wrapped it in <Kinetic>. */
+.page-rise :is(h1, h2, h3):not(.k) {
+  animation: rv-wipe var(--t-slow) var(--ease-machined) backwards;
+}
+
+/* ──────────────────────────────────────────── arrive-on-scroll engine ──
+   MotionRoot tags what is still below the fold data-rv="wait", then "in" when
+   it scrolls into view. Only opacity and movement are touched, so the page's
+   layout never changes. Keyframes name only their `from`, so every element
+   finishes on its own computed values, whatever its utilities say. */
+
+[data-rv="wait"] {
+  opacity: 0;
+  animation: none;
+}
+
+[data-rv="in"] {
+  animation: rv-rise var(--t-base) var(--ease-machined) backwards;
+  animation-delay: calc(var(--rv-i, 0) * 60ms);
+}
+
+/* Headings are drawn up out of their own baseline. */
+[data-rv="in"]:is(h1, h2, h3, h4) {
+  animation-name: rv-wipe;
+  animation-duration: var(--t-slow);
+}
+
+@keyframes rv-wipe {
+  from {
+    opacity: 0;
+    translate: 0 0.4em;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(-20% -20% -20% -20%);
+  }
+}
+
+/* A card opens like a bay door: from the sill upward, inside its own chamfer.
+   Same six vertices as the chamfer-14 polygon, so it interpolates to exactly
+   the locked cut and stops there. */
+[data-rv="in"][class*="chamfer-14"],
+[data-rv="in"] > [class*="chamfer-14"] {
+  animation: rv-bay var(--t-slow) var(--ease-machined) backwards;
+  animation-delay: calc(var(--rv-i, 0) * 60ms);
+}
+
+[data-rv="in"]:has(> [class*="chamfer-14"]) {
+  animation: none;
+}
+
+@keyframes rv-bay {
+  from {
+    translate: 0 24px;
+    clip-path: polygon(
+      0 calc(100% - 14px),
+      calc(100% - 14px) calc(100% - 14px),
+      100% calc(100% - 14px),
+      100% 100%,
+      14px 100%,
+      0 calc(100% - 14px)
+    );
+  }
+}
+
+/* A kinetic element waits with its pieces held behind their masks instead of
+   being hidden, and plays when released. Because these rules drop `animation`
+   while waiting, the pieces' own animation starts afresh on "in", wherever
+   they sit inside the tagged element. */
+[data-rv].k {
+  opacity: 1;
+  animation: none;
+}
+
+[data-rv="wait"] :is(.k-line > span, .k-word > span),
+[data-rv="wait"]:is(.k) :is(.k-line > span, .k-word > span) {
+  animation: none;
+  translate: 0 112%;
+}
+
+[data-rv="wait"] .k-char {
+  animation: none;
+  opacity: 0;
+}
+
+[data-rv="wait"] .o-strip {
+  animation: none;
+  translate: 0 0;
+}
+
+[data-rv="wait"] .rule-draw {
+  animation: none;
+  transform: scaleX(0);
+}
+
+/* ──────────────────────────────────────────────────── the ticker band ── */
+
+.ticker {
+  display: flex;
+  width: max-content;
+}
+
+.ticker-track {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-s-6);
+  padding-inline-end: var(--spacing-s-6);
+  animation: ticker-run 48s linear infinite;
+}
+
+.ticker-outline {
+  color: transparent;
+  -webkit-text-stroke: 1px var(--color-steel);
+}
+
+@keyframes ticker-run {
+  to {
+    translate: -100% 0;
+  }
+}
+
+/* ─────────────────────────────────────────── scroll-linked, compositor ──
+   Where the browser can run animations off the scroll position these cost no
+   JavaScript at all. Where it cannot, the elements simply stay at rest. */
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    /* The band runs with the page as well as on its own clock. */
+    .ticker-scroll {
+      animation: ticker-scroll linear both;
+      animation-timeline: view();
+    }
+
+    @keyframes ticker-scroll {
+      from {
+        translate: 6% 0;
+      }
+      to {
+        translate: -14% 0;
+      }
+    }
+
+    /* Tread texture drifts more slowly than the page, for depth with no blur
+       and no shadow. */
+    .parallax {
+      animation: parallax linear both;
+      animation-timeline: view();
+    }
+
+    @keyframes parallax {
+      from {
+        translate: 0 -6%;
+      }
+      to {
+        translate: 0 6%;
+      }
+    }
+
+    /* The header sits on Void at the very top of a page and steps up to Panel
+       as soon as anything scrolls beneath it: the value step doing the work a
+       shadow would do anywhere else. */
+    .header-step {
+      animation: header-step linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 96px;
+    }
+
+    @keyframes header-step {
+      from {
+        background-color: var(--color-void);
+      }
+      to {
+        background-color: var(--color-panel);
+      }
+    }
+
+    /* A closing line that opens on Archivo's width axis as it crosses the
+       screen, resting on the locked 100% when it is centred. */
+    .scrub-stretch {
+      animation: scrub-stretch linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 35%;
+    }
+
+    @keyframes scrub-stretch {
+      from {
+        font-stretch: 62%;
+        opacity: 0.2;
+      }
+      to {
+        font-stretch: 100%;
+        opacity: 1;
+      }
+    }
+
+    /* Copy that lights up word by word as you read down to it. */
+    .scrub-word {
+      animation: scrub-word linear both;
+      animation-timeline: view();
+      animation-range: entry 35% cover 42%;
+    }
+
+    @keyframes scrub-word {
+      from {
+        color: var(--color-edge);
+      }
+    }
+  }
+}
+
+/* ───────────────────────────────────────────────────── tread that rolls ──
+   The flat tread band on tiles and cards rolls one pitch at a time while the
+   card is under the pointer, and once as the card arrives. */
+
+.tread-belt {
+  animation: tread-roll 1.5s var(--ease-machined) 1 backwards;
+}
+
+:is(.group, .group\/tile):hover .tread-belt {
+  animation: tread-loop 900ms linear infinite;
+}
+
+@keyframes tread-roll {
+  from {
+    transform: translateY(calc(var(--pitch, 20) * -3px));
+  }
+}
+
+@keyframes tread-loop {
+  from {
+    transform: translateY(calc(var(--pitch, 20) * -1px));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+[data-rv="wait"] .tread-belt {
+  animation: none;
+}
+
+/* ──────────────────────────────────────────────────── small mechanisms ── */
+
+/* A gauge reads up to its value when it is first seen. */
+.bar-grow {
+  transform-origin: left center;
+  animation: rule-draw var(--t-reveal) var(--ease-torque) 200ms backwards;
+}
+
+[data-rv="wait"] .bar-grow {
+  animation: none;
+  transform: scaleX(0);
+}
+
+
+/* A count that changes rolls up into place. The element is keyed on its value,
+   so React remounts it and this runs. */
+.count-roll {
+  display: inline-block;
+  animation: count-roll var(--t-base) var(--ease-machined) backwards;
+}
+
+@keyframes count-roll {
+  from {
+    translate: 0 90%;
+    opacity: 0;
+  }
+}
+
+/* An opening panel runs down from its top edge. @starting-style gives it a
+   first frame to transition from, whatever toggled it: a [hidden] attribute,
+   a mount, a display change. */
+.panel-open {
+  clip-path: inset(0 0 0 0);
+  transition:
+    clip-path var(--t-base) var(--ease-machined),
+    display var(--t-base) allow-discrete;
+
+  @starting-style {
+    clip-path: inset(0 0 100% 0);
+  }
+}
+
+/* A field that gets something wrong is knocked, twice, like a tap on a gauge. */
+.knock {
+  animation: knock 300ms var(--ease-torque);
+}
+
+@keyframes knock {
+  25% {
+    translate: -4px 0;
+  }
+  50% {
+    translate: 3px 0;
+  }
+  75% {
+    translate: -2px 0;
+  }
+}
+
+/* Confirmed: the tick draws itself, stroke first. */
+.tick-draw {
+  stroke-dasharray: 32;
+  animation: tick-draw var(--t-slow) var(--ease-torque) backwards;
+  animation-delay: var(--k-delay, 300ms);
+}
+
+@keyframes tick-draw {
+  from {
+    stroke-dashoffset: 32;
+  }
+}
+
+/* Technical callout lines on the hero tire, drawn like a dimension on a drawing. */
+.callout-line {
+  stroke-dasharray: 1;
+  animation: callout-line var(--t-reveal) var(--ease-torque) backwards;
+  animation-delay: var(--k-delay, 1400ms);
+}
+
+@keyframes callout-line {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* The chat launcher arrives once the page has, and its panel runs open from
+   the launcher's corner. Same six vertices as the chamfer, so it rests exactly
+   on the locked cut. */
+.chat-launch {
+  animation: rv-rise var(--t-slow) var(--ease-machined) 1.8s backwards;
+}
+
+.chat-open {
+  animation: chat-open var(--t-base) var(--ease-machined);
+}
+
+@keyframes chat-open {
+  from {
+    clip-path: polygon(
+      100% 100%,
+      100% 100%,
+      100% 100%,
+      100% 100%,
+      100% 100%,
+      100% 100%
+    );
+  }
+}
+
+/* The footer's hairline and every section divider wait with the rest. */
+[data-rv="wait"].line-draw::before {
+  animation: none;
+  transform: scaleX(0);
+}
+
+/* ───────────────────────────────────────── the rolling tire on the home ──
+   src/components/motion/TireJourney.tsx. Without data-live this section is an
+   ordinary list and everything in it is readable: no JavaScript, reduced
+   motion and no WebGL all land here. */
+
+.co-stage {
+  display: grid;
+  gap: var(--spacing-s-7);
+}
+
+.co-panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-s-7);
+}
+
+.co-rail,
+.co-rack,
+.co-bay {
+  display: none;
+}
+
+[data-changeover][data-live] {
+  height: 620vh;
+}
+
+[data-changeover][data-live] .co-stage {
+  position: sticky;
+  top: 64px;
+  height: calc(100svh - 64px);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--spacing-s-4);
+  align-items: stretch;
+}
+
+@media (min-width: 1024px) {
+  [data-changeover][data-live] .co-stage {
+    grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: var(--spacing-s-7);
+    align-items: center;
+  }
+}
+
+/* A phone on its side has no height to stack in: stand it side by side. */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 1023px) {
+  [data-changeover][data-live] .co-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: center;
+  }
+
+  [data-changeover][data-live] .co-panels {
+    order: 0;
+  }
+
+  /* Cells this small hold the one code that matters, and no others. */
+  .co-rack > .text-edge > span {
+    display: none;
+  }
+}
+
+/* Panels stack in one cell in live mode, and exactly one is shown. */
+[data-changeover][data-live] .co-panels {
+  position: relative;
+  display: grid;
+  gap: 0;
+  order: 2;
+}
+
+@media (min-width: 1024px) {
+  [data-changeover][data-live] .co-panels {
+    order: 0;
+    align-self: center;
+  }
+}
+
+/* Only the one on stage is seen, but every step stays in the accessibility
+   tree, so a screen reader still gets the whole story in order. Controls in a
+   panel that is not up are fully hidden, so the keyboard cannot land on a button
+   nobody can see. */
+[data-changeover][data-live] .co-panels > * {
+  grid-area: 1 / 1;
+  align-self: start;
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-changeover][data-live] .co-panels > [data-active] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-changeover][data-live] .co-panels > :not([data-active]) :is(a, button) {
+  visibility: hidden;
+}
+
+/* The story panels re-run their type; they should not also rise as a block. */
+[data-changeover] [data-panel][data-rv="in"] {
+  animation: none;
+}
+
+/* The bay: where the tire stands. A square in whatever room the stage has. */
+[data-changeover][data-live] .co-bay {
+  position: relative;
+  display: flex;
+  order: 1;
+  min-height: 0;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 1024px) {
+  [data-changeover][data-live] .co-bay {
+    order: 0;
+  }
+}
+
+.co-bay-slot {
+  aspect-ratio: 1;
+  height: min(100%, 100vw - 32px);
+  max-height: 100%;
+  max-width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .co-bay-slot {
+    height: auto;
+    width: min(100%, 76vh);
+  }
+}
+
+[data-changeover][data-live] .co-rail {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  [data-changeover][data-live] .co-rail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-s-3);
+  }
+}
+
+/* One segment per step. The current one is the section's single accent rule,
+   kept under its locked 64px. */
+.co-tick {
+  width: 2px;
+  height: 40px;
+  background: var(--color-edge);
+  transition: background-color var(--t-quick) linear;
+}
+
+.co-tick[data-active] {
+  background: var(--color-torch);
+}
+
+/* The rack: hairlines only, so the tire shows through it as it arrives. */
+[data-changeover][data-live] .co-rack {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-content: center;
+  opacity: 0;
+  transition: opacity var(--t-base) linear;
+  pointer-events: none;
+}
+
+[data-changeover][data-racked] .co-rack {
+  opacity: 1;
+}
+
+.co-rack > * {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--color-edge);
+  margin: -0.5px;
+  padding: var(--spacing-s-1);
+}
+
+/* A set already racked: the same round section, in hairline. */
+.co-rack-set {
+  position: absolute;
+  inset: 22% 14% 6%;
+  color: var(--color-edge);
+}
+
+/* ─────────────────────────────────────────────────────── across the site ── */
+
+@layer base {
+  html {
+    /* The scrollbar on the same surface stack as everything else. */
+    scrollbar-color: var(--color-edge) var(--color-void);
+  }
+
+  /* Native checkboxes and radios take the brand's active colour. */
+  :root {
+    accent-color: var(--color-torch);
+    /* Lets height animate to and from "auto", for the disclosures below. */
+    interpolate-size: allow-keywords;
+  }
+
+  /* Colour changes ease everywhere rather than snapping, unless a component
+     already says otherwise (utilities outrank this layer). */
+  @media (prefers-reduced-motion: no-preference) {
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    label,
+    [class*="hover:"] {
+      transition:
+        color var(--t-quick) linear,
+        background-color var(--t-quick) linear,
+        border-color var(--t-quick) linear,
+        opacity var(--t-quick) linear;
+    }
+  }
+
+  /* A <details> runs open instead of jumping, where the browser can do it. */
+  @supports selector(::details-content) {
+    details::details-content {
+      height: 0;
+      overflow: clip;
+      transition:
+        height var(--t-base) var(--ease-machined),
+        content-visibility var(--t-base) allow-discrete;
+    }
+
+    details[open]::details-content {
+      height: auto;
+    }
+  }
+}
+
+/* A link has been pressed and the next page is on its way: a Torch segment along
+   the top edge, at the accent rule's locked 64px. No markup: MotionRoot sets the
+   attribute and this draws on <body>. */
+html[data-nav="pending"] body::before {
+  content: "";
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  left: 0;
+  width: 64px;
+  height: 2px;
+  background: var(--color-torch);
+  animation: nav-sweep 900ms var(--ease-torque) infinite;
+}
+
+@keyframes nav-sweep {
+  from {
+    translate: -64px 0;
+  }
+  to {
+    translate: 100vw 0;
+  }
+}
+
+/* With no JavaScript there is no tire coming, so do not promise one. */
+@media (scripting: none) {
+  .tire-wait {
+    display: none !important;
+  }
+}
+
+/* ───────────────────────────────────────────── page-to-page transitions ──
+   The outgoing page lifts away and the new one arrives through its own
+   .page-rise sequence. The header belongs to the root snapshot and holds
+   still: the one fixed reference on the screen while the content changes. */
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(.page-out) {
+  animation: page-out var(--t-quick) var(--ease-torque) both;
+}
+
+::view-transition-new(.page-in) {
+  animation: none;
+}
+
+::view-transition-group(.page-in),
+::view-transition-group(.page-out) {
+  animation-duration: var(--t-quick);
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+    translate: 0 -24px;
+  }
+}
+
+/* The same tire from a card to its own page. */
+::view-transition-group(.tire-morph) {
+  animation-duration: var(--t-base);
+  animation-timing-function: var(--ease-machined);
+}
+
+/* A tab's 2px bar slides along the row rather than jumping. */
+::view-transition-group(.tab-glide) {
+  animation-duration: var(--t-base);
+  animation-timing-function: var(--ease-machined);
+}
+
+/* The header's accent rule slides between the sections it marks. */
+::view-transition-group(nav-accent) {
+  animation-duration: var(--t-base);
+  animation-timing-function: var(--ease-machined);
+  z-index: 60;
+}
+
+/* ───────────────────────────────────────────────────── the off switches ── */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
+  [data-rv="wait"] {
+    opacity: 1;
+  }
+}
+
+/* Paper does not scroll. Print the finished page. */
+@media print {
+  [data-rv] {
+    opacity: 1 !important;
+    animation: none !important;
+  }
+
+  .k-line > span,
+  .k-word > span,
+  .k-char {
+    animation: none !important;
+    translate: none !important;
+    opacity: 1 !important;
+  }
+}

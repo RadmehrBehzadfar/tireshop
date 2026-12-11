@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Button, Card, Rule, SpecBadge } from "@/components/ui";
+import { Odometer } from "@/components/motion/Odometer";
 import { TireViewer } from "@/components/tire/TireViewer";
 import { AddServiceButton } from "@/components/shop/AddServiceButton";
 import { Container, PageHeader, SectionHeader } from "@/components/shop/PageHeader";
@@ -89,9 +90,11 @@ export default async function StoragePage() {
               </div>
               <p className="text-small text-steel">{bundle.blurb}</p>
               <div className="flex flex-wrap items-baseline gap-s-3">
-                <span className="font-mono text-[28px] leading-[30px] font-medium text-chrome">
-                  {formatCents(bundle.priceCents)}
-                </span>
+                <Odometer
+                  value={formatCents(bundle.priceCents)}
+                  delay={300}
+                  className="font-mono text-[28px] leading-[30px] font-medium text-chrome"
+                />
                 <span className="font-mono text-[12px] tracking-[0.08em] text-steel uppercase">
                   {bundle.unit}
                 </span>

@@ -1,6 +1,6 @@
 [
   {
-    "email": "owner@fahrenheittire.ca",
+    "email": "owner@bandbtire.ca",
     "name": "Sal Vitale",
     "password": "demo1234",
     "role": "owner",
@@ -8,7 +8,7 @@
     "city": "Markham"
   },
   {
-    "email": "staff@fahrenheittire.ca",
+    "email": "staff@bandbtire.ca",
     "name": "Priya Raman",
     "password": "demo1234",
     "role": "staff",

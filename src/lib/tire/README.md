@@ -1,6 +1,6 @@
 # The tire viewer
 
-The canonical Fahrenheit asset: a procedural 225/65R17 tire and machined
+The canonical BandB asset: a procedural 225/65R17 tire and machined
 aluminium wheel, lit on one studio set, framed at one angle. Every tire in every
 downstream asset — hero render, product card, ad, social still — is this object.
 

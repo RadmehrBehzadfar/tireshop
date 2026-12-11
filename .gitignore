@@ -30,8 +30,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files. Every real one stays out; the documented template goes in.
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -39,16 +40,20 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-# Local demo database (regenerate with: npm run db:reset)
+# Local databases. The old SQLite files, and the demo snapshot (regenerate
+# with: npm run db:snapshot). A snapshot built on a laptop carries the
+# published demo1234 owner password, so it is never committed: a hosted demo
+# builds its own during the build (scripts/build.mjs).
 data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+data/demo-snapshot.tar.gz
+data/*.partial
 
 # Baked tire assets are generated
 public/tires/
 
-.env.local
 
 # Source photography and captured screenshots. Working material, not code, and
 # 27 MB of PNGs that would be in the history for good. Kept out of the repo and

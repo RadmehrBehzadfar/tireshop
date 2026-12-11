@@ -661,6 +661,112 @@ describe("coupon codes", () => {
     assert.match(result.rejectedCodes[0].reason, /registered to another account/i);
   });
 
+  it("tells a guest to sign in for a first-order code, and applies nothing", async () => {
+    const catalog = catalogOf(
+      [codeGated({ audience: "first_order" })],
+      [coupon({ id: 3, code: "WELCOME25", promotionId: 9 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["WELCOME25"] });
+    assert.equal(result.discountTotalCents, 0);
+    assert.match(result.rejectedCodes[0].reason, /sign in to use WELCOME25/i);
+
+    const verdict = inspectCode("WELCOME25", catalog, NOW);
+    assert.equal(verdict.eligible, false);
+    assert.equal(verdict.requiresSignIn, true, "the code is live; signing in is all it needs");
+  });
+
+  it("tells a guest to sign in for a once-per-customer code", async () => {
+    const catalog = catalogOf(
+      [codeGated({ perCustomerLimit: 1 })],
+      [coupon({ id: 2, code: "TORCH15", promotionId: 9 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["TORCH15"] });
+    assert.equal(result.discountTotalCents, 0);
+    assert.match(result.rejectedCodes[0].reason, /sign in to use TORCH15/i);
+  });
+
+  it("tells a guest to sign in for a coupon capped per customer on the coupon itself", async () => {
+    const catalog = catalogOf(
+      [codeGated()],
+      [coupon({ id: 2, code: "FLEET10", promotionId: 9, perCustomerLimit: 2 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["FLEET10"] });
+    assert.equal(result.discountTotalCents, 0);
+    assert.match(result.rejectedCodes[0].reason, /sign in to use FLEET10/i);
+  });
+
+  it("tells a guest to sign in for a code registered to one account", async () => {
+    const catalog = catalogOf(
+      [codeGated()],
+      [coupon({ id: 4, code: "MAKEITRIGHT", promotionId: 9, restrictedToUserId: 4 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["MAKEITRIGHT"] });
+    assert.equal(result.discountTotalCents, 0);
+    assert.match(result.rejectedCodes[0].reason, /sign in to use MAKEITRIGHT/i);
+  });
+
+  it("tells a guest to sign in for a returning-customer code, and flags it requiresSignIn", async () => {
+    const catalog = catalogOf(
+      [codeGated({ audience: "returning" })],
+      [coupon({ id: 5, code: "BACKAGAIN", promotionId: 9 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["BACKAGAIN"] });
+    assert.equal(result.discountTotalCents, 0);
+    assert.match(result.rejectedCodes[0].reason, /sign in to use BACKAGAIN/i);
+
+    const verdict = inspectCode("BACKAGAIN", catalog, NOW);
+    assert.equal(verdict.eligible, false);
+    assert.equal(verdict.requiresSignIn, true, "a returning customer who signs in could use it");
+  });
+
+  it("flags requiresSignIn for every guest-gated kind of code, and only while the code is live", async () => {
+    const kinds = [
+      { promo: { audience: "first_order" }, coupon: {} },
+      { promo: { audience: "returning" }, coupon: {} },
+      { promo: { perCustomerLimit: 1 }, coupon: {} },
+      { promo: {}, coupon: { perCustomerLimit: 2 } },
+      { promo: {}, coupon: { restrictedToUserId: 4 } },
+    ];
+    for (const kind of kinds) {
+      const live = catalogOf([codeGated(kind.promo)], [coupon({ id: 6, code: "GATED", promotionId: 9, ...kind.coupon })], null);
+      assert.equal(inspectCode("GATED", live, NOW).requiresSignIn, true, JSON.stringify(kind));
+      const capped = catalogOf(
+        [codeGated({ ...kind.promo, usageLimit: 1, usageCount: 1 })],
+        [coupon({ id: 6, code: "GATED", promotionId: 9, ...kind.coupon })],
+        null,
+      );
+      assert.equal(inspectCode("GATED", capped, NOW).requiresSignIn, false, `used up: ${JSON.stringify(kind)}`);
+    }
+  });
+
+  it("does not say 'sign in' about a code that is dead for everyone", async () => {
+    const catalog = catalogOf(
+      [codeGated({ audience: "first_order", endsAt: NOW.getTime() - DAY })],
+      [coupon({ id: 3, code: "WELCOME25", promotionId: 9 })],
+      null,
+    );
+    const verdict = inspectCode("WELCOME25", catalog, NOW);
+    assert.equal(verdict.eligible, false);
+    assert.equal(verdict.requiresSignIn, false);
+    assert.match(verdict.reason, /expired/i);
+  });
+
+  it("lets a guest use an ordinary public code", async () => {
+    const catalog = catalogOf(
+      [codeGated()],
+      [coupon({ id: 3, code: "SPRING", promotionId: 9 })],
+      null,
+    );
+    const result = await price([tire("W-1", 19995, 1)], catalog, { couponCodes: ["SPRING"] });
+    assert.equal(result.discountTotalCents, 2500);
+    assert.equal(inspectCode("SPRING", catalog, NOW).requiresSignIn, false);
+  });
+
   it("explains a valid code that the basket does not qualify for", async () => {
     const catalog = catalogOf(
       [codeGated()],
@@ -728,12 +834,37 @@ describe("audiences", () => {
     assert.equal(result.discountTotalCents, 0);
   });
 
-  it("treats an anonymous shopper as a first-time retail customer", async () => {
+  // Decision 10a (P-020). This used to assert the opposite: an anonymous
+  // shopper was treated as a first-time customer, which let one first-order
+  // offer be taken on every order by checking out signed out.
+  it("never gives a guest a first-order offer: a guest has no history to check", async () => {
     const firstOrder = promo({ id: 20, audience: "first_order", name: "New here" }, [
       target({}),
       benefit({ benefitKind: "amount", amountCents: 1000, applyTo: "order" }),
     ]);
     const result = await price([tire("W-1", 20000, 1)], catalogOf([firstOrder], [], null));
+    assert.equal(result.discountTotalCents, 0);
+    assert.deepEqual(result.rejectedCodes, [], "an automatic offer is simply not applied");
+
+    const signedIn = await price([tire("W-1", 20000, 1)], catalogOf([firstOrder], [], customer()));
+    assert.equal(signedIn.discountTotalCents, 1000, "the same shopper, signed in with no orders, gets it");
+  });
+
+  it("never gives a guest a returning-customer offer", async () => {
+    const returning = promo({ id: 21, audience: "returning", name: "Welcome back" }, [
+      target({}),
+      benefit({ benefitKind: "amount", amountCents: 1000, applyTo: "order" }),
+    ]);
+    const result = await price([tire("W-1", 20000, 1)], catalogOf([returning], [], null));
+    assert.equal(result.discountTotalCents, 0);
+  });
+
+  it("still gives a guest an offer that has no per-customer condition", async () => {
+    const everyone = promo({ id: 22, audience: "all", name: "Ten off" }, [
+      target({}),
+      benefit({ benefitKind: "amount", amountCents: 1000, applyTo: "order" }),
+    ]);
+    const result = await price([tire("W-1", 20000, 1)], catalogOf([everyone], [], null));
     assert.equal(result.discountTotalCents, 1000);
   });
 });

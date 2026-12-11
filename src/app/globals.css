@@ -1,7 +1,8 @@
 @import "tailwindcss";
+@import "./motion.css";
 
 /* ============================================================
-   FAHRENHEIT TIRE — LOCKED DESIGN TOKENS
+   BANDB — LOCKED DESIGN TOKENS
    Approved and in production. Do not re-derive or "improve".
    Source of truth: designPrototype/README.md
    ============================================================ */

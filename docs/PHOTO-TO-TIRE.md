@@ -24,7 +24,7 @@ builds a tire from the recipe.
 So the result is an honest likeness of your tire, not a forensic copy of a
 particular manufacturer's mould. That is deliberate, and it is also the only
 version we are allowed to publish: no real manufacturer's name or logo goes on a
-Fahrenheit tire. The sidewall says `FAHRENHEIT`, the size, and the Torch
+BandB tire. The sidewall says `BANDB`, the size, and the Torch
 programme code. Nothing else.
 
 ---
@@ -85,7 +85,7 @@ Read them straight off the sidewall:
 |---|---|
 | Size | `225/65R17` |
 | Load index and speed rating | `102H` |
-| What we are calling it | Fahrenheit Winter |
+| What we are calling it | BandB Winter |
 | Season | Winter / All-season / All-terrain |
 
 ---
@@ -145,7 +145,7 @@ upload step and nothing to resize.
 - A block-for-block copy of a specific manufacturer's mould
 - Any manufacturer's name, logo or trade dress
 - The exact wheel that happened to be in the photo — every tire is shown on the
-  same Fahrenheit five-spoke
+  same BandB five-spoke
 
 The tire that comes back is the right size, the right season, with the right
 character of tread — dense and siped for winter, ribbed and quiet for touring,
@@ -168,7 +168,7 @@ is a working example.
 ```jsonc
 {
   "sku": "example-winter",              // lowercase, hyphens; becomes the folder name
-  "displayName": "Fahrenheit Winter — Torch W-1",
+  "displayName": "BandB Winter — Torch W-1",
 
   "size": {
     "width": 225,                       // section width, mm
@@ -198,7 +198,7 @@ is a working example.
   },
 
   "sidewall": {
-    "brandText": "FAHRENHEIT",          // never a real manufacturer
+    "brandText": "BANDB",          // never a real manufacturer
     "programmeCode": "TORCH W-1",
     "extraMarks": ["M+S", "TUBELESS"]
   },

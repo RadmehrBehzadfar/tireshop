@@ -50,18 +50,39 @@ const COLUMNS: FooterColumn[] = [
   },
 ];
 
+/* Reachable from every storefront page (CPA 2002 s.38 / O.Reg 17/05 s.32,
+   PIPEDA openness): the same three documents src/lib/compliance/legal.ts
+   serves, at the same paths. */
+const LEGAL: FooterLink[] = [
+  { href: "/privacy", label: "Privacy policy" },
+  { href: "/terms", label: "Terms of sale" },
+  { href: "/storage-terms", label: "Storage terms" },
+];
+
 /* 44px tall so every row is a comfortable thumb target; the height is the
    spacing, so the lists carry no gap of their own. */
 const LINK =
   "inline-flex min-h-[44px] items-center text-body text-chrome hover:text-torch motion-safe:transition-colors";
 
-export function Footer() {
+/**
+ * `demo` comes from the server layout (isDemo() is server-only): the demo
+ * line, and its link to the demo inbox, show on a demo deployment and nowhere
+ * else. A live shop's footer never says "demo".
+ */
+export function Footer({ demo = false }: { demo?: boolean }) {
   return (
     <footer className="mt-s-9 border-t border-edge bg-panel">
+      {/* The positioning line opens on Archivo's width axis as it comes up the
+          screen and rests on the locked 100% (src/app/motion.css). */}
+      <div aria-hidden="true" className="overflow-clip border-b border-edge">
+        <p className="scrub-stretch mx-auto max-w-[1400px] px-s-4 py-s-7 font-display text-display-xl whitespace-nowrap text-chrome uppercase lg:px-s-7">
+          We swap every season
+        </p>
+      </div>
       <div className="mx-auto max-w-[1400px] px-s-4 py-s-8 lg:px-s-7">
         <div className="grid gap-s-7 md:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
           <div>
-            <Logo variant="primary" size={44} title="Fahrenheit Tire" className="text-chrome" />
+            <Logo variant="primary" size={44} title={SHOP.operatingName} className="text-chrome" />
             <p className="mt-s-4 max-w-[34ch] text-body text-steel">{SHOP.positioning}</p>
             <Rule kind="accent" className="mt-s-4" />
             <p className="mt-s-4 font-mono text-[12px] leading-[18px] tracking-[0.08em] text-steel uppercase">
@@ -123,14 +144,46 @@ export function Footer() {
 
         <Rule className="mt-s-8" />
 
-        <div className="mt-s-5 flex flex-col gap-s-2 text-small text-steel md:flex-row md:items-center md:justify-between">
+        <div className="mt-s-5 flex flex-col gap-s-2 text-small text-steel md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-x-s-6">
           <p>
-            © {SHOP.established}–2026 {SHOP.legalName}. Serving {SHOP.serviceArea}.
+            © {SHOP.established}–{new Date().getFullYear()} {SHOP.legalName}. Serving {SHOP.serviceArea}.
           </p>
+          <nav aria-labelledby="footer-legal">
+            <h2 id="footer-legal" className="sr-only">
+              Legal
+            </h2>
+            <ul className="flex flex-wrap gap-x-s-5">
+              {LEGAL.map((link) => (
+                <li key={link.href}>
+                  <Link
+                    href={link.href}
+                    className="inline-flex min-h-[44px] items-center text-small text-steel hover:text-torch motion-safe:transition-colors"
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          {/* The only payment mode the site has (paymentMode() in
+              src/lib/platform/settings.ts): reserve online, pay at the counter. */}
           <p className="font-mono text-[11px] tracking-[0.18em] uppercase">
-            Demo storefront — no payment is processed
+            Order online · pay in store · no card details taken online
           </p>
         </div>
+        {demo ? (
+          <p className="mt-s-3 text-small text-steel">
+            <span className="font-mono text-[11px] tracking-[0.18em] text-chrome uppercase">Demo shop</span>
+            {" — "}no real orders or email. Sent mail is in the{" "}
+            <Link
+              href="/demo/inbox"
+              className="text-chrome underline decoration-edge underline-offset-4 hover:decoration-torch"
+            >
+              demo inbox
+            </Link>
+            .
+          </p>
+        ) : null}
       </div>
     </footer>
   );

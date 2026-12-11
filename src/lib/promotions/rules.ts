@@ -9,7 +9,7 @@
  * Nothing here touches the database or the DOM. It imports the schema's enum
  * unions as *types only*, so this file (and `describe.ts`, which builds on it)
  * can be pulled into a client bundle or a plain `node --test` run without
- * dragging drizzle or better-sqlite3 along.
+ * dragging drizzle or a database driver along.
  */
 
 import { z } from "zod";
@@ -22,7 +22,7 @@ import type {
   PromotionType,
   RuleScope,
   RuleType,
-} from "@/db/schema";
+} from "@/db/enums";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Enumerations. Declared locally and `satisfies`-checked against the schema's
@@ -89,10 +89,10 @@ export type Comparator = (typeof COMPARATOR_VALUES)[number];
    ──────────────────────────────────────────────────────────────────────────*/
 
 /**
- * SQLite has no boolean. Drizzle's `mode: "boolean"` columns arrive as real
- * booleans, a raw `better-sqlite3` read arrives as 0/1, and an admin form
- * arrives as "on". Accept all three at the edge rather than three times
- * further in.
+ * Booleans arrive in three shapes: a real boolean from a Postgres column, 0/1
+ * from rows written before the move off SQLite (and from any JSON snapshot of
+ * them), and "on" from an admin form. Accept all three at the edge rather
+ * than three times further in.
  */
 const boolish = z
   .union([z.boolean(), z.number(), z.string(), z.null(), z.undefined()])

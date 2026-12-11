@@ -1,29 +1,33 @@
 /**
  * drizzle-kit config.
  *
- * The demo is provisioned by `node scripts/db-reset.mjs`, which applies raw
- * DDL that mirrors src/db/schema.ts — no TypeScript build step, no migration
- * folder to keep in sync during a week of concurrent work. drizzle-kit is here
- * for the two things it is genuinely better at:
+ *   npm run db:generate   diff src/db/schema.ts against drizzle/ and write the
+ *                         next numbered migration. Commit what it writes.
+ *   npm run db:migrate    apply pending migrations (scripts/db-migrate.mjs, which
+ *                         uses drizzle's migrator, not drizzle-kit).
+ *   npx drizzle-kit studio  browse the database DATABASE_URL points at.
  *
- *   npx drizzle-kit studio    — browse and edit data/fahrenheit.db
- *   npx drizzle-kit generate  — produce SQL to diff against the hand DDL when
- *                               schema.ts changes, as a drift check
+ * Never `drizzle-kit push` against production. push changes the live schema
+ * with no migration file, so the next deploy's migrations disagree with what
+ * is actually there — and that disagreement surfaces as a failed deploy on the
+ * day somebody needs a fix out quickly.
  *
- * Do not run `drizzle-kit push` against the demo database; db-reset.mjs owns
- * the shape of that file.
+ * Migrations run over the DIRECT connection (port 5432), not the transaction
+ * pooler the app uses: DDL, and the migrator's own bookkeeping transaction,
+ * want a session that stays on one backend.
  */
-
-import path from "node:path";
 
 import type { Config } from "drizzle-kit";
 
 export default {
   schema: "./src/db/schema.ts",
   out: "./drizzle",
-  dialect: "sqlite",
+  dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_PATH ?? path.join("data", "fahrenheit.db"),
+    url:
+      process.env.DATABASE_URL_DIRECT ??
+      process.env.DATABASE_URL ??
+      "postgres://postgres:postgres@127.0.0.1:55432/postgres",
   },
   strict: true,
   verbose: true,

@@ -1,11 +1,26 @@
+import { unstable_rethrow } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { SignOutRow } from "@/components/auth/SignOutRow";
+import { ChatLauncher } from "@/components/chat/ChatLauncher";
 import { Footer } from "@/components/shop/Footer";
 import { Header, type HeaderAccount } from "@/components/shop/Header";
 import { cartItemCount } from "@/components/shop/cart";
 import { loadCategorySummaries } from "@/components/shop/category-summaries";
 import { getSession, isStaff } from "@/lib/auth/session";
+import { log } from "@/lib/platform/log";
+import { isDemo } from "@/lib/platform/settings";
+
+/** `read`, or `fallback` (logged) when it fails for any reason that is not Next's own. */
+async function softly<T>(event: string, read: Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    unstable_rethrow(error);
+    log.error(event, error);
+    return fallback;
+  }
+}
 
 /**
  * The storefront chrome. Every customer-facing page sits inside it.
@@ -24,12 +39,24 @@ import { getSession, isStaff } from "@/lib/auth/session";
  * customer's account. Only a first name and a staff flag cross to the client,
  * and the sign-out form is rendered on the server and passed down whole, so the
  * header never imports the auth actions.
+ *
+ * ── FAIL SOFT ───────────────────────────────────────────────────────────────
+ * This layout wraps every storefront page, so a throw here takes down all of
+ * them at once, chrome included — no header, no phone number (P-059): only the
+ * root boundary (src/app/error.tsx, minimal chrome) can catch it. Each read
+ * therefore falls back on its own: no badge, a menu without counts, the
+ * "Sign in" link. A failing PAGE is caught by ./error.tsx, which renders
+ * inside this layout, so the header, footer and phone number stay on screen. Logged by event name
+ * only: a failed query's message carries its parameters. Next's own control
+ * flow (the dynamic-rendering bailout cookies() throws while prerendering,
+ * redirects) is rethrown untouched by `softly`.
+ * ────────────────────────────────────────────────────────────────────────────
  */
 export default async function ShopLayout({ children }: { children: ReactNode }) {
   const [cartCount, categories, session] = await Promise.all([
-    cartItemCount(),
-    loadCategorySummaries(),
-    getSession(),
+    softly("shop.layout.cart_count_failed", cartItemCount(), 0),
+    softly("shop.layout.categories_failed", loadCategorySummaries(), []),
+    softly("shop.layout.session_failed", getSession(), null),
   ]);
 
   const account: HeaderAccount | null = session
@@ -53,7 +80,11 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
       <main id="shop-main" className="flex-1">
         {children}
       </main>
-      <Footer />
+      <Footer demo={isDemo()} />
+      {/* Storefront only. The admin and account areas have their own chrome,
+          and an assistant that can read one customer's orders has no business
+          floating over the owner's dashboard. */}
+      <ChatLauncher />
     </div>
   );
 }

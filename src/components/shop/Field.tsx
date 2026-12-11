@@ -3,7 +3,7 @@ import * as React from "react";
 import { cn } from "@/lib/cn";
 
 /**
- * Form controls in the Fahrenheit edge treatment.
+ * Form controls in the house edge treatment.
  *
  * Same shell-and-inner split the Button primitive uses, and for the same
  * reason: `clip-path` clips an element's own outline, so the chamfer can never
@@ -17,7 +17,7 @@ const SHELL =
   "block w-full focus-within:outline-2 focus-within:outline-torch focus-within:outline-offset-2";
 
 const WELL =
-  "flex w-full items-center chamfer-8 border border-edge bg-panel transition-colors focus-within:border-steel";
+  "flex w-full items-center chamfer-8 border border-edge bg-panel transition-colors duration-200 hover:border-steel focus-within:border-steel focus-within:bg-panel-2";
 
 const CONTROL =
   "w-full bg-transparent px-s-3 font-body text-body text-chrome outline-none placeholder:text-steel disabled:text-disabled-text";
@@ -36,17 +36,17 @@ export type FieldProps = {
 
 export function Field({ label, htmlFor, hint, error, required, className, children }: FieldProps) {
   return (
-    <div className={cn("flex flex-col gap-s-2", className)}>
+    <div className={cn("group/field flex flex-col gap-s-2", error && "knock", className)}>
       <label
         htmlFor={htmlFor}
-        className="font-mono text-mono-label text-steel uppercase"
+        className="font-mono text-mono-label text-steel uppercase group-focus-within/field:text-chrome motion-safe:transition-colors"
       >
         {label}
         {required ? <span className="text-torch"> *</span> : null}
       </label>
       {children}
       {error ? (
-        <p id={`${htmlFor}-error`} className="font-mono text-[11px] leading-[16px] tracking-[0.08em] text-torch uppercase">
+        <p id={`${htmlFor}-error`} className="rise font-mono text-[11px] leading-[16px] tracking-[0.08em] text-torch uppercase">
           {error}
         </p>
       ) : hint ? (

@@ -5,6 +5,8 @@ import path from "node:path";
 import { Card, Rule } from "@/components/ui";
 import { safeParseTireSpec, type TireSpec } from "@/lib/tire/spec";
 
+import { guardStudio } from "../guard";
+
 import { BakeClient } from "./BakeClient";
 
 /* Reads a spec off disk and off the query string, so it can never be
@@ -137,7 +139,7 @@ function SpecList({ available }: { available: string[] }) {
         <li key={sku}>
           <a
             className="font-mono text-mono-spec text-steel underline decoration-edge underline-offset-4 hover:text-torch"
-            href={`/studio/bake?sku=${sku}`}
+            href={`/studio/bake?sku=${encodeURIComponent(sku)}`}
           >
             ?sku={sku}
           </a>
@@ -152,6 +154,8 @@ export default async function BakePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Also checked in ../layout.tsx; repeated here because this page reads the disk.
+  await guardStudio();
   const params = await searchParams;
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const result = await loadSpec({ sku: first(params.sku), spec: first(params.spec) });

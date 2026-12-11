@@ -11,14 +11,13 @@
  * something a browser should be able to ask for directly.
  */
 
-import { auditLog, type Db } from "@/db";
+import { auditLog, type Db, type Tx } from "@/db";
 import type { AdminActor } from "./access";
 
-/**
- * A drizzle transaction handle. better-sqlite3 transactions are synchronous, so
- * the callback — and everything it calls, this included — is sync too.
- */
-export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+/* Re-exported for the modules that took the transaction type from here when
+   it was derived from the old synchronous driver. New code imports it from
+   "@/db". */
+export type { Tx };
 
 type Snapshot = Record<string, unknown>;
 
@@ -32,32 +31,39 @@ export type AuditEntry = {
 };
 
 /**
- * Append one line, inside the caller's transaction, so the audit row commits or
- * rolls back with the change it describes. A log that records edits which never
- * landed is worse than no log.
+ * Append one line.
+ *
+ * Pass the caller's transaction whenever there is one, so the audit row
+ * commits or rolls back with the change it describes: a log that records
+ * edits which never landed is worse than no log. The global `db` is accepted
+ * for a privileged READ that changes nothing (an export, say), where there is
+ * no transaction to join.
+ *
+ * The IP is the one `adminActor()` / `ownerActor()` read from the request's
+ * trusted headers when it resolved the actor, so every privileged action
+ * records where it came from without each caller remembering to pass it.
  */
-export function recordAudit(
-  tx: Tx,
+export async function recordAudit(
+  executor: Tx | Db,
   actor: AdminActor,
   entry: AuditEntry,
   occurredAt: number,
-): void {
-  tx.insert(auditLog)
-    .values({
-      userId: actor.user.id,
-      actorEmail: actor.user.email,
-      actorRole: actor.user.role,
-      action: entry.action,
-      entity: entry.entity,
-      entityId: entry.entityId,
-      summary: entry.summary,
-      before: entry.before ? JSON.stringify(entry.before) : null,
-      after: entry.after ? JSON.stringify(entry.after) : null,
-      occurredAt,
-      createdAt: occurredAt,
-      updatedAt: occurredAt,
-    })
-    .run();
+): Promise<void> {
+  await executor.insert(auditLog).values({
+    userId: actor.user.id,
+    actorEmail: actor.user.email,
+    actorRole: actor.user.role,
+    action: entry.action,
+    entity: entry.entity,
+    entityId: entry.entityId,
+    summary: entry.summary,
+    before: entry.before ? JSON.stringify(entry.before) : null,
+    after: entry.after ? JSON.stringify(entry.after) : null,
+    ip: actor.ip ?? null,
+    occurredAt,
+    createdAt: occurredAt,
+    updatedAt: occurredAt,
+  });
 }
 
 /**

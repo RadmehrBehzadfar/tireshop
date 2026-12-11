@@ -209,6 +209,14 @@ export type PriceCartInput = {
 
 export type EcoFeeMode = "charge" | "in_store";
 
+/**
+ * A shopper who is not signed in. The zero counters are NOT a licence: a
+ * guest has no history the engine can count, so every gate that depends on
+ * one — first order, once per customer, a code registered to one account —
+ * refuses a guest outright (see `guestGate`) rather than reading these zeros
+ * as "never used it". Reading them that way let one first-order code be used
+ * on every order by checking out signed out.
+ */
 export const ANONYMOUS_CUSTOMER: CustomerContext = {
   id: null,
   accountType: "retail",
@@ -225,7 +233,7 @@ export const ANONYMOUS_CUSTOMER: CustomerContext = {
  * Price a cart. Loads the live promotion catalogue unless one is supplied.
  *
  * The database module is pulled in dynamically so that this file stays
- * importable — and testable — without a SQLite binding on the machine.
+ * importable — and testable — without a database connection.
  */
 export async function priceCart(input: PriceCartInput): Promise<PriceResult> {
   const now = input.now ?? new Date();
@@ -352,6 +360,12 @@ export type CodeVerdict = {
   /** True when the code itself is good, whatever the basket happens to hold. */
   eligible: boolean;
   reason: string | null;
+  /**
+   * True when the only thing wrong is that the shopper is not signed in: the
+   * code is live, but it is for first orders, once per customer, or one
+   * account. The cart can say "sign in to use it" instead of "no".
+   */
+  requiresSignIn: boolean;
 };
 
 /**
@@ -369,16 +383,72 @@ export function inspectCode(rawCode: string, catalog: PricingCatalog, now?: Date
 
   const coupon = catalog.coupons.find((candidate) => normaliseCode(candidate.code) === code) ?? null;
   if (!coupon) {
-    return { code, promotionId: null, eligible: false, reason: `We do not recognise the code ${code}.` };
+    return {
+      code,
+      promotionId: null,
+      eligible: false,
+      reason: `We do not recognise the code ${code}.`,
+      requiresSignIn: false,
+    };
   }
 
   const promotion = catalog.promotions.find((candidate) => candidate.id === coupon.promotionId) ?? null;
   if (!promotion) {
-    return { code, promotionId: null, eligible: false, reason: `${code} is no longer available.` };
+    return {
+      code,
+      promotionId: null,
+      eligible: false,
+      reason: `${code} is no longer available.`,
+      requiresSignIn: false,
+    };
   }
 
   const gate = checkPromotionGates(promotion, coupon, customer, nowMs);
-  return { code, promotionId: promotion.id, eligible: gate === null, reason: gate };
+  /* The guest gate refused it, and a signed-in customer the offer is meant
+     for would pass every other gate: signing in is the only thing missing. */
+  const requiresSignIn =
+    gate !== null &&
+    customer.id == null &&
+    gate === guestGate(promotion, coupon, customer, coupon.code) &&
+    checkPromotionGates(promotion, coupon, signedInProbe(promotion, coupon), nowMs) === null;
+  return { code, promotionId: promotion.id, eligible: gate === null, reason: gate, requiresSignIn };
+}
+
+/**
+ * A signed-in retail customer with no redemptions who fits the offer's
+ * audience: no prior orders for a first-order code, one for a returning-
+ * customer code, and the owning account for a code registered to one. Used
+ * only to ask "would this code work if the guest signed in?"; the verdict
+ * carries no more than the guest's own refusal did.
+ */
+function signedInProbe(promotion: PromotionDefinition, coupon: CouponDefinition): CustomerContext {
+  return {
+    ...ANONYMOUS_CUSTOMER,
+    id: coupon.restrictedToUserId ?? -1,
+    priorOrderCount: promotion.audience === "returning" ? 1 : 0,
+  };
+}
+
+/**
+ * Decision 10a: guests cannot use first-order or per-customer offers. A guest
+ * has no identity to count uses against, so the only honest answers are
+ * "sign in" or, for an automatic offer, silence. Checked before any counter,
+ * so the anonymous zeros are never read as "not used yet".
+ */
+function guestGate(
+  promo: PromotionDefinition,
+  coupon: CouponDefinition | null,
+  customer: CustomerContext,
+  name: string,
+): string | null {
+  if (customer.id != null) return null;
+  if (promo.audience === "first_order") return `Sign in to use ${name}. It is for a customer's first order.`;
+  if (promo.audience === "returning") return `Sign in to use ${name}. It is for returning customers.`;
+  if (promo.perCustomerLimit != null || coupon?.perCustomerLimit != null) {
+    return `Sign in to use ${name}. It is limited per customer.`;
+  }
+  if (coupon?.restrictedToUserId != null) return `Sign in to use ${coupon.code}.`;
+  return null;
 }
 
 function checkPromotionGates(
@@ -396,6 +466,9 @@ function checkPromotionGates(
   if (promo.endsAt != null && nowMs > promo.endsAt) {
     return `${name} expired on ${formatShopDate(promo.endsAt)}.`;
   }
+
+  const guest = guestGate(promo, coupon, customer, name);
+  if (guest) return guest;
 
   switch (promo.audience) {
     case "first_order":

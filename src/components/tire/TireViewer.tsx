@@ -15,13 +15,14 @@ import type {
 } from "three";
 import { WATCHDOG_INTERVAL_MS, applyHeroAngle } from "@/lib/tire/camera";
 import type { OrbitControlsLike, TirePattern } from "@/lib/tire/camera";
+import { axleOf, clamp01, easeOutExpo, prefersStillness, qualityGovernor, rollAngle } from "@/lib/tire/roll";
 
 export type { TirePattern };
 
 type ThreeModule = typeof import("three");
-type TireModelModule = typeof import("@/lib/tire/tire-model.js");
+export type TireModelModule = typeof import("@/lib/tire/tire-model.js");
 
-type StageContext = {
+export type StageContext = {
   THREE: ThreeModule;
   renderer: WebGLRenderer;
   scene: Scene;
@@ -30,7 +31,7 @@ type StageContext = {
 };
 
 /** The custom element defined by @/lib/tire/three-d-stage.js. */
-interface ThreeDStageElement extends HTMLElement {
+export interface ThreeDStageElement extends HTMLElement {
   readonly ready: Promise<StageContext>;
   setObject(object: Object3D): void;
   setInteractive(on: boolean): void;
@@ -59,9 +60,23 @@ export type TireViewerProps = {
   showToolbar?: boolean;
   className?: string;
   height?: number | string;
+  /** A slow turn on the axle while nothing else is moving it. The camera stays on the locked angle. */
   autoRotate?: boolean;
+  /** Roll in along the ground once built, and turn with the page's scroll. */
+  rolling?: boolean;
   ref?: Ref<TireViewerHandle>;
 };
+
+/* Where an entrance starts along the ground, in metres. Far side of the rig, so
+   the tire comes towards the camera and seats exactly on the locked pose. */
+const ENTRANCE_FROM_X = 1.5;
+const ENTRANCE_MS = 1500;
+
+/** Page pixels per radian of axle turn. Roughly a wheel's own circumference on screen. */
+const SCROLL_PX_PER_RADIAN = 240;
+
+/** Radians a second, for the idle turn: slow enough to read the sidewall. */
+const IDLE_RATE = 0.22;
 
 /** Mirrors patternMeta in @/lib/tire/tire-model.js. Duplicated because the
  *  label is needed for the accessible name before the model module loads. */
@@ -79,13 +94,15 @@ type Live = StageContext & {
   centre: Vector3;
   buildTire: TireModelModule["buildTire"];
   object: Group | null;
+  /** Rolling state. Rests at zero, which is the pose buildTire() returned. */
+  roll: { angle: number; scroll: number; entranceAt: number | null };
 };
 
 /** Free a built tire. `keep` is the shared environment probe, which outlives
  *  every individual build. The tread is ~100k triangles per programme and the
  *  sidewall carries two 4096×1024 canvas maps — leaking one exhausts GPU
  *  memory after a few pattern switches. */
-function disposeObject3D(root: Object3D, keep: Texture | null): void {
+export function disposeObject3D(root: Object3D, keep: Texture | null): void {
   const materials = new Set<Material>();
   root.traverse((node) => {
     const mesh = node as Mesh;
@@ -104,7 +121,7 @@ function disposeObject3D(root: Object3D, keep: Texture | null): void {
 }
 
 /**
- * The canonical Fahrenheit tire: procedural 225/65R17 geometry on the locked
+ * The canonical BandB tire: procedural 225/65R17 geometry on the locked
  * studio set, framed at the locked three-quarter angle.
  *
  * Nothing three.js-shaped is imported at module scope — the stage, the model
@@ -118,6 +135,7 @@ export function TireViewer({
   className,
   height = 520,
   autoRotate = false,
+  rolling = true,
   ref,
 }: TireViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -125,15 +143,14 @@ export function TireViewer({
   const interactiveRef = useRef(interactive);
   const autoRotateRef = useRef(autoRotate);
   const toolbarRef = useRef(showToolbar);
+  const rollingRef = useRef(rolling);
+  const dragging = useRef(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const applyHero = useCallback(() => {
     const live = liveRef.current;
     if (!live) return;
     applyHeroAngle(live.camera, live.controls, live.centre);
-    // applyHeroAngle stops the turntable — that is the locked snap-back
-    // behaviour of the "Hero angle" control. Re-arm it for an auto-rotate view.
-    if (autoRotateRef.current) live.controls.autoRotate = true;
   }, []);
 
   useEffect(() => {
@@ -143,6 +160,8 @@ export function TireViewer({
     let cancelled = false;
     let stage: ThreeDStageElement | null = null;
     let watchdog: number | undefined;
+    let visibility: IntersectionObserver | undefined;
+    let onScreen = true;
 
     const boot = async () => {
       // window, document, customElements and WebGL all live past this line.
@@ -173,11 +192,51 @@ export function TireViewer({
       const env = model.studioEnvironment(THREE, renderer);
       scene.environment = null; // materials carry the env map explicitly
 
+      const still = prefersStillness();
+      const governor = qualityGovernor(renderer);
+      let last = performance.now();
+
       const loop = () => {
+        /* Offscreen there is nothing to draw, and the phone's battery notices. */
+        if (!onScreen) return;
+
+        const now = performance.now();
+        const dt = Math.min((now - last) / 1000, 0.1);
+        last = now;
+
+        const live = liveRef.current;
+        const tire = live?.object;
+        const axle = tire ? axleOf(tire) : null;
+        if (live && tire && axle && !still) {
+          const { roll } = live;
+          if (rollingRef.current) {
+            const y = window.scrollY;
+            roll.angle -= (y - roll.scroll) / SCROLL_PX_PER_RADIAN;
+            roll.scroll = y;
+          }
+          if (autoRotateRef.current && !dragging.current) roll.angle -= IDLE_RATE * dt;
+
+          let x = 0;
+          if (roll.entranceAt !== null) {
+            const t = clamp01((now - roll.entranceAt) / ENTRANCE_MS);
+            x = ENTRANCE_FROM_X * (1 - easeOutExpo(t));
+            if (t >= 1) roll.entranceAt = null;
+            host.style.opacity = String(clamp01(t * 6));
+          }
+          tire.position.x = x;
+          axle.rotation.y = roll.angle + rollAngle(x);
+        }
+
         controls.update();
+        governor(dt);
         renderer.render(scene, camera);
       };
       renderer.setAnimationLoop(loop);
+
+      visibility = new IntersectionObserver(([entry]) => {
+        onScreen = entry?.isIntersecting ?? true;
+      });
+      visibility.observe(host);
 
       let seen = -1;
       watchdog = window.setInterval(() => {
@@ -203,10 +262,28 @@ export function TireViewer({
         centre: new THREE.Vector3(),
         buildTire: model.buildTire,
         object: null,
+        roll: { angle: 0, scroll: window.scrollY, entranceAt: null },
       };
 
+      /* The page scrolls over the tire now, and a stage that takes the wheel to
+         zoom would stop it dead halfway down. Dragging still turns it. On a
+         phone, a vertical swipe is the page's and a sideways one is the tire's. */
+      const orbit = controls as unknown as {
+        enableZoom: boolean;
+        enablePan: boolean;
+        addEventListener: (type: string, listener: () => void) => void;
+      };
+      orbit.enableZoom = false;
+      orbit.enablePan = false;
+      orbit.addEventListener("start", () => {
+        dragging.current = true;
+      });
+      orbit.addEventListener("end", () => {
+        dragging.current = false;
+      });
+
       stage.setInteractive(interactiveRef.current);
-      stage.setAutoRotate(autoRotateRef.current);
+      if (interactiveRef.current) renderer.domElement.style.touchAction = "pan-y";
       stage.setToolbarVisible(toolbarRef.current);
       setStatus("ready");
     };
@@ -220,6 +297,7 @@ export function TireViewer({
     return () => {
       cancelled = true;
       if (watchdog !== undefined) window.clearInterval(watchdog);
+      visibility?.disconnect();
       const live = liveRef.current;
       if (live) {
         if (live.object) disposeObject3D(live.object, live.env);
@@ -241,12 +319,19 @@ export function TireViewer({
     const { THREE, stage, env, centre } = live;
     const previous = live.object;
 
-    stage.setAttribute("name", `fahrenheit_225-65R17_${pattern}`);
+    stage.setAttribute("name", `bandb_225-65R17_${pattern}`);
     const tire = live.buildTire(THREE, { pattern, envMap: env });
     stage.setObject(tire);
     new THREE.Box3().setFromObject(tire).getCenter(centre);
     live.object = tire;
     applyHero();
+
+    /* Only the first arrival rolls in. Switching tread programme on a settled
+       stage is a swap, not an entrance. */
+    if (rollingRef.current && !previous && !prefersStillness()) {
+      live.roll.entranceAt = performance.now();
+      if (hostRef.current) hostRef.current.style.opacity = "0";
+    }
 
     // Build and swap before freeing: the outgoing object stays renderable
     // until the new one is in the scene.
@@ -260,8 +345,11 @@ export function TireViewer({
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
-    liveRef.current?.stage.setAutoRotate(autoRotate);
   }, [autoRotate]);
+
+  useEffect(() => {
+    rollingRef.current = rolling;
+  }, [rolling]);
 
   useEffect(() => {
     toolbarRef.current = showToolbar;

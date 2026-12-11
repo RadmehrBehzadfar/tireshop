@@ -1,5 +1,5 @@
 /**
- * <three-d-stage> — the Fahrenheit studio set as a custom element.
+ * <three-d-stage> — the BandB studio set as a custom element.
  *
  * The stage owns the whole scene: WebGL renderer, the locked lighting rig with
  * its ground shadow, orbit controls (drag to orbit, wheel to zoom, right-drag to
@@ -138,7 +138,7 @@ export class ThreeDStage extends HTMLElement {
     root.appendChild(this._err);
     this._note = document.createElement("div");
     this._note.className = "note";
-    this._note.textContent = "Drag to orbit · scroll to zoom · right-drag to pan";
+    this._note.textContent = "Drag to turn";
     root.appendChild(this._note);
     this._toolbar = document.createElement("div");
     this._toolbar.className = "toolbar";
@@ -228,7 +228,7 @@ export class ThreeDStage extends HTMLElement {
     controls.dampingFactor = 0.08;
     this._controls = controls;
 
-    // Fahrenheit studio set — identical across every asset in the kit:
+    // BandB studio set — identical across every asset in the kit:
     // one strong warm key from upper-left, a cool rim from behind-right
     // to cut the subject off the near-black ground, minimal ambient.
     // LOCKED. Mirrored by STUDIO_LIGHTS in ./camera.ts.

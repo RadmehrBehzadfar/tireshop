@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { Odometer } from "@/components/motion/Odometer";
 import { Button, Card, Rule } from "@/components/ui";
 import { AddServiceButton } from "@/components/shop/AddServiceButton";
 import { Container, PageHeader, SectionHeader } from "@/components/shop/PageHeader";
@@ -65,13 +66,16 @@ function ServiceListRow({ service }: { service: ServiceRow }) {
 
       <div className="flex shrink-0 items-center justify-between gap-s-4 sm:flex-col sm:items-end sm:gap-s-3">
         <p className="text-right">
-          <span
-            className={`block font-mono text-[20px] leading-[24px] font-medium tabular-nums ${
-              free ? "text-confirm" : "text-chrome"
-            }`}
-          >
-            {free ? "No charge" : formatCents(service.priceCents)}
-          </span>
+          {free ? (
+            <span className="block font-mono text-[20px] leading-[24px] font-medium text-confirm">
+              No charge
+            </span>
+          ) : (
+            <Odometer
+              value={formatCents(service.priceCents)}
+              className="block font-mono text-[20px] leading-[24px] font-medium text-chrome tabular-nums"
+            />
+          )}
           <span className="block font-mono text-[11px] tracking-[0.18em] text-steel uppercase">
             {service.unit}
           </span>

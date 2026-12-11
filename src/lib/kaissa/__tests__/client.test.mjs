@@ -910,7 +910,12 @@ describe("errors", () => {
     logKaissaFailure("a string", "checkout");
 
     const lines = error.mock.calls.map((c) => c.arguments.map(String).join(" "));
-    assert.equal(lines[0], `[kaissa] catalog sync failed: code=AUTH_002 status=401 requestId=${REQUEST_ID}`);
+    // Through the structured logger (src/lib/platform/log.ts): one event name
+    // and the same four fields every time, so a log search can filter on code.
+    assert.equal(
+      lines[0],
+      `[error] kaissa.request_failed where=catalog sync code=AUTH_002 status=401 requestId=${REQUEST_ID}`,
+    );
     assert.equal(lines.length, 3);
     for (const line of lines) assert.equal(line.includes(KEY), false, line);
     const carried = JSON.stringify({ message: err.message, userMessage: err.userMessage, details: err.details, stack: err.stack });

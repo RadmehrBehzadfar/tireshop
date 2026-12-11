@@ -24,7 +24,7 @@ import {
   type PromotionFormState,
   type SimulatorCatalogue,
 } from "@/lib/admin/types";
-import type { PromotionType } from "@/db";
+import { SERVICE_KINDS, TIRE_CATEGORIES, type PromotionType } from "@/db/enums";
 import { cn } from "@/lib/cn";
 import { formatCents } from "@/lib/money";
 
@@ -37,6 +37,7 @@ import {
   TextAreaInput,
   TextInput,
 } from "./Field";
+import { PromotionSkuPicker, type PickerProduct, type ProductSearch } from "./PromotionSkuPicker";
 
 type SaveAction = (
   state: PromotionFormState,
@@ -98,6 +99,7 @@ const STATUS_OPTIONS = [
 
 export function PromotionEditor({
   action,
+  search,
   promotionId,
   initialValues,
   lookup,
@@ -105,6 +107,8 @@ export function PromotionEditor({
   simulator,
 }: {
   action: SaveAction;
+  /** The product typeahead's server action (searchCatalogueProducts). */
+  search: ProductSearch;
   promotionId: number | null;
   initialValues: PromotionFormValues;
   lookup: DescribeLookup;
@@ -113,24 +117,55 @@ export function PromotionEditor({
   simulator?: ReactNode;
 }) {
   const [values, setValues] = useState<PromotionFormValues>(initialValues);
+  const [picked, setPicked] = useState<Record<string, PickerProduct>>({});
   const [state, formAction, pending] = useActionState(action, EMPTY_PROMOTION_FORM_STATE);
 
+  /* Every product this page can name: the short list the server sent, plus
+     whatever the owner has picked through the typeahead since. */
+  const known = useMemo(() => {
+    const map = new Map<string, PickerProduct>();
+    for (const product of catalogue.products) map.set(product.sku, product);
+    for (const product of Object.values(picked)) map.set(product.sku, product);
+    return map;
+  }, [catalogue.products, picked]);
+
+  /* lookup.productNames carries only the STORED rules' SKUs (the catalogue's
+     names are not sent twice). A SKU picked before saving is named from the
+     catalogue or the pick, so the live sentence never says a bare SKU. */
+  const named = useMemo<DescribeLookup>(
+    () => ({
+      ...lookup,
+      productNames: {
+        ...Object.fromEntries([...known.values()].map((product) => [product.sku, product.name])),
+        ...lookup.productNames,
+      },
+    }),
+    [lookup, known],
+  );
+
   const draft = useMemo(() => valuesToDraft(values), [values]);
-  const description = useMemo(() => describeDraft(draft, lookup), [draft, lookup]);
+  const description = useMemo(() => describeDraft(draft, named), [draft, named]);
   const rules = useMemo(() => draftToRules(draft), [draft]);
   const visible = VISIBLE[draft.type];
 
-  const { categories, brands, skus } = useMemo(
+  const { categories, brands } = useMemo(
     () => ({
-      categories: [...new Set(catalogue.products.map((product) => product.category))].sort(),
+      // The full category lists, not just those the short product list happens to cover.
+      categories: [
+        ...new Set<string>([...TIRE_CATEGORIES, ...SERVICE_KINDS, ...catalogue.products.map((product) => product.category)]),
+      ].sort(),
       brands: Object.entries(lookup.brandNames ?? {}).sort((a, b) => a[1].localeCompare(b[1])),
-      skus: catalogue.products,
     }),
     [catalogue.products, lookup.brandNames],
   );
 
   function set(key: string, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
+  }
+
+  function pickSku(key: string, sku: string, product: PickerProduct | null) {
+    if (product != null) setPicked((current) => ({ ...current, [product.sku]: product }));
+    set(key, sku);
   }
 
   function setType(next: PromotionType) {
@@ -140,8 +175,6 @@ export function PromotionEditor({
   }
 
   const error = (key: string) => state.errors[key];
-
-  const services = skus.filter((product) => product.kind === "service");
 
   return (
     <form action={formAction} className="grid gap-s-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)]">
@@ -332,12 +365,13 @@ export function PromotionEditor({
                       ))}
                     </SelectInput>
                   ) : (
-                    <SkuSelect
+                    <PromotionSkuPicker
                       id="promo-target"
                       name="targetValue"
-                      products={skus}
+                      search={search}
+                      known={known}
                       value={values.targetValue ?? ""}
-                      onChange={(next) => set("targetValue", next)}
+                      onChange={(sku, product) => pickSku("targetValue", sku, product)}
                     />
                   )}
                 </FieldRow>
@@ -439,12 +473,14 @@ export function PromotionEditor({
                   htmlFor="promo-bundlesku"
                   error={error("bundleSku")}
                 >
-                  <SkuSelect
+                  <PromotionSkuPicker
                     id="promo-bundlesku"
                     name="bundleSku"
-                    products={services}
+                    search={search}
+                    known={known}
+                    kind="service"
                     value={values.bundleSku ?? ""}
-                    onChange={(next) => set("bundleSku", next)}
+                    onChange={(sku, product) => pickSku("bundleSku", sku, product)}
                     allowEmpty
                   />
                 </FieldRow>
@@ -524,12 +560,14 @@ export function PromotionEditor({
 
             {visible.has("freeSku") && (
               <FieldRow label="Handed over free" htmlFor="promo-freesku" error={error("freeSku")}>
-                <SkuSelect
+                <PromotionSkuPicker
                   id="promo-freesku"
                   name="freeSku"
-                  products={services}
+                  search={search}
+                  known={known}
+                  kind="service"
                   value={values.freeSku ?? ""}
-                  onChange={(next) => set("freeSku", next)}
+                  onChange={(sku, product) => pickSku("freeSku", sku, product)}
                   allowEmpty
                 />
               </FieldRow>
@@ -850,45 +888,6 @@ function Block({
       {description != null && <p className="mt-s-1 text-small text-steel">{description}</p>}
       <div className="mt-s-4">{children}</div>
     </section>
-  );
-}
-
-function SkuSelect({
-  id,
-  name,
-  products,
-  value,
-  onChange,
-  allowEmpty = false,
-}: {
-  id: string;
-  name: string;
-  products: SimulatorCatalogue["products"];
-  value: string;
-  onChange: (next: string) => void;
-  allowEmpty?: boolean;
-}) {
-  const groups = useMemo(() => groupProducts(products), [products]);
-
-  return (
-    <SelectInput
-      id={id}
-      name={name}
-      value={value}
-      onChange={(event) => onChange(event.currentTarget.value)}
-    >
-      {(allowEmpty || value === "") && <option value="">Choose a SKU…</option>}
-      {groups.map((group) => (
-        <optgroup key={group.label} label={group.label}>
-          {group.products.map((product) => (
-            <option key={product.sku} value={product.sku}>
-              {product.name}
-              {product.sizeCode == null ? "" : ` ${product.sizeCode}`} — {product.sku}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </SelectInput>
   );
 }
 

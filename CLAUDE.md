@@ -1,4 +1,4 @@
-# Fahrenheit Tire
+# BandB
 
 Tire retail, installation and seasonal tire storage. Shop in Markham, serving the
 Greater Toronto Area. Established 2007.
@@ -87,7 +87,7 @@ kit reads as shot on one set. The locked values live in `src/lib/tire/camera.ts`
   (−4.2, 9.2, 3.2) · cool rim `0xa9d4ff` @ 4.4 at (6.0, 1.5, −5.2) · under-fill
   `0x1d2630` @ 0.6 at (1, −4, 2). ACES Filmic, exposure 1.15, PCF soft shadows.
 
-No real manufacturer names or logos, ever. `FAHRENHEIT` and the `TORCH`
+No real manufacturer names or logos, ever. `BANDB` and the `TORCH`
 programme codes are the only marks that appear on a tire.
 
 Adding a tread programme is one entry in the `PATTERNS` object in
@@ -95,6 +95,18 @@ Adding a tread programme is one entry in the `PATTERNS` object in
 
 See `docs/PHOTO-TO-TIRE.md` for turning photos of a real tire into a `.glb` plus
 baked stills.
+
+## The logo
+
+The mark is a B and the same B turned over, with the Torch diamond between them
+for the "and". `src/lib/brand/mark.js` is its only geometry: the React `<Logo>`,
+the interactive `<bandb-logo>` (`src/lib/brand/bandb-logo.js`), the files in
+`public/`, the favicon and the portable `brand-kit/` are all drawn from it. Change
+it there, then `npm run brand`; a test fails while any written file is stale.
+Rules and sizes: `src/components/brand/README.md`. "Fahrenheit" was a working
+name and is retired; two key-derivation labels in `src/lib/auth/throttle.ts` and
+`src/lib/compliance/app-key.ts` still contain it on purpose — changing them would
+invalidate data already encrypted.
 
 ## Kaissa, the shop's POS
 
@@ -106,6 +118,7 @@ Connecting this site to the shop's Kaissa system is specified in `docs/KAISSA_ST
 npm run dev    # app on :3000
 npm run build
 npm run lint
+npm run brand  # rewrite the logo files from src/lib/brand/mark.js
 ```
 
 The original design references are in `designPrototype/`. They are reference

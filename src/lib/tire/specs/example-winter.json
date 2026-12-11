@@ -1,6 +1,6 @@
 {
   "sku": "example-winter",
-  "displayName": "Fahrenheit Winter — Torch W-1",
+  "displayName": "BandB Winter — Torch W-1",
   "size": {
     "width": 225,
     "aspect": 65,
@@ -21,7 +21,7 @@
     ]
   },
   "sidewall": {
-    "brandText": "FAHRENHEIT",
+    "brandText": "BANDB",
     "programmeCode": "TORCH W-1",
     "extraMarks": ["M+S", "TUBELESS"]
   },

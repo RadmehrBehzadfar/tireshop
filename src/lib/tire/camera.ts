@@ -1,5 +1,5 @@
 /**
- * Fahrenheit Tire — the locked camera and studio set.
+ * BandB — the locked camera and studio set.
  *
  * Every tire in every downstream asset is this object, on this lighting set, at
  * this angle. The values below are approved and in production; they are listed

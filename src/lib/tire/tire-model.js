@@ -1,4 +1,4 @@
-/* Fahrenheit Tire — procedural 225/65R17 tire + machined aluminium wheel.
+/* BandB — procedural 225/65R17 tire + machined aluminium wheel.
    Real-world metres, y-up. Built axis-up then stood upright so the tread
    rests on the ground plane. Three tread programmes share one generator.
 
@@ -454,7 +454,7 @@ export function buildTire(THREE, opts = {}) {
   const pattern = opts.patternOverride ? { ...base, ...opts.patternOverride } : base;
   const D = dimsFrom(opts);
   const text = {
-    brandText: 'FAHRENHEIT',
+    brandText: 'BANDB',
     sizeText: '225/65R17  102H',
     markLine: `${pattern.code}   M+S   TUBELESS`,
     ...(opts.sidewall || {}),
@@ -514,7 +514,7 @@ export function buildTire(THREE, opts = {}) {
   axisUp.add(buildWheel(THREE, mats, D));
 
   const root = new THREE.Group();
-  root.name = opts.name || `fahrenheit_225-65R17_${opts.pattern || 'winter'}`;
+  root.name = opts.name || `bandb_225-65R17_${opts.pattern || 'winter'}`;
   axisUp.rotation.x = Math.PI / 2;
   root.add(axisUp);
   root.userData = { label: pattern.label, code: pattern.code };

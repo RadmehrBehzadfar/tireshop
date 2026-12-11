@@ -1,33 +1,39 @@
 /**
- * /admin/integrations — the POS boundary, for the owner.
+ * /admin/integrations — how this deployment is configured, whether its
+ * scheduled jobs are running, and the Kaissa boundary. For the owner.
  *
- * Two integrations live on this page, and they are not the same thing.
+ * **This deployment** (P-004) is checkBoot(): every setting a live shop needs,
+ * as the sentences the production boot check would refuse to start on, plus
+ * the sales mode, the payment mode and the database in use. A preview or a
+ * laptop shows them here instead of refusing. Nothing on the page ever shows a
+ * secret's value — "set" or "not set" is the whole signal.
  *
- * **Kaissa** is the shop's real POS. It is a *pull* API: this website reads
+ * **Scheduled jobs** (P-006) is jobHealth(): each job's last run, last
+ * success, and whether it is late (no successful run inside its window) or
+ * failing — and whether CRON_SECRET is good enough for the scheduler to call
+ * them at all.
+ *
+ * **Kaissa** is the shop's POS. It is a *pull* API: this website reads
  * Kaissa's catalogue and stock, sends web orders into Kaissa, and reads their
- * status back. Kaissa never calls this website. Everything under "Kaissa" is
- * that integration — whether it is switched on, whether it answers, when the
+ * status back. Kaissa never calls this website. Everything here is that
+ * integration — whether it is switched on, whether it answers, when the
  * catalogue was last read, and which orders are stuck and why.
  *
- * **The inbound push API** (`/api/pos/v1`) came first, written before the POS
- * was named, for a till that would push at us. It is off by default and the
- * Kaissa integration does not use it. It stays on this page because it is
- * still wired to the outbox, and because an operator needs to be able to see
- * that it is off.
+ * The older inbound push API (`/api/pos/v1`) that used to be reported on this
+ * page has been removed from the codebase: Kaissa never used it, and holding
+ * its key was enough to rewrite any account's email (P-057).
  *
- * Nothing here runs on a timer, and loading the page never drains a queue,
- * syncs a catalogue or pings Kaissa about an order. A page that quietly
- * mutates state when you look at it is a page you cannot trust to diagnose
- * anything. The one read that does leave the building is an unauthenticated
- * `GET /health` ping, which proves the function is up and changes nothing.
+ * Nothing here runs on a timer, and loading the page never syncs a catalogue
+ * or pings Kaissa about an order. A page that quietly mutates state when you
+ * look at it is a page you cannot trust to diagnose anything. The one read
+ * that does leave the building is an unauthenticated `GET /health` ping, which
+ * proves the function is up and changes nothing.
  *
  * The storefront key is never rendered, in whole or in part. This page only
  * ever says whether it is set.
  */
 
-import { sql } from "drizzle-orm";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 
 import { KaissaPanel } from "@/components/admin/KaissaPanel";
 import { PageHeader, Section } from "@/components/admin/Shell";
@@ -47,206 +53,26 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { Button, Card, Rule, SpecBadge } from "@/components/ui";
-import { db, isDatabaseReady, type PosOutboxRow, type PosSyncLogRow } from "@/db";
-import { requireRole } from "@/lib/auth/session";
+import { databaseMode, isDatabaseReady } from "@/db";
 import { syncCatalogueNow, retryPendingOrdersNow, refreshOrderStatusesNow } from "@/lib/admin/kaissa-actions";
+import { getIntegrationsOverview, getJobHealth, type KaissaOrderRowView } from "@/lib/admin/queries";
 import type { StatusTone } from "@/lib/admin/status";
 import { formatDayTime, requestNow } from "@/lib/admin/time";
+import { requireRole } from "@/lib/auth/session";
+import { chatConfig, chatConfigNotes } from "@/lib/chat/config";
 import { cn } from "@/lib/cn";
+import { cronSecretProblems } from "@/lib/jobs/secret";
 import { kaissaHealth } from "@/lib/kaissa/client";
 import { configProblems, isKaissaEnabled, shopSettings } from "@/lib/kaissa/config";
 import { kaissaStatusLabel } from "@/lib/kaissa/status";
-import { resolvePosAdapter } from "@/lib/pos/adapter";
-import {
-  inboundPosApiEnabled,
-  inboundPosWebhooksEnabled,
-  posKeyState,
-  webhookSecretState,
-} from "@/lib/pos/http";
-import {
-  DEFAULT_DRAIN_LIMIT,
-  MAX_DELIVERY_ATTEMPTS,
-  drain,
-  enqueueFullBackfill,
-  outboxSummary,
-  recentOutboxRows,
-  recentSyncLog,
-  retryOutboxRows,
-} from "@/lib/pos/outbox";
+import { checkBoot } from "@/lib/platform/boot";
+import { appEnvironment, demoKind, paymentMode, salesMode } from "@/lib/platform/settings";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Integrations · Fahrenheit Tire",
+  title: "Integrations · BandB",
 };
-
-/* ────────────────────────────────────────────────────────────────────────────
-   Server actions for the old push API
-
-   Kaissa's three jobs live in lib/admin/kaissa-actions and return an
-   ActionState to the panel. These three predate that and redirect with a
-   summary in the query string; both re-check the owner role first, which is
-   the part that matters.
-   ──────────────────────────────────────────────────────────────────────────*/
-
-async function drainNow(): Promise<void> {
-  "use server";
-  await requireRole("owner");
-  const report = await drain({ limit: DEFAULT_DRAIN_LIMIT, workerId: "admin@integrations" });
-  const params = new URLSearchParams({
-    did: "drain",
-    sent: String(report.sent),
-    skipped: String(report.skipped),
-    failed: String(report.failed),
-    dead: String(report.dead),
-    conflicts: String(report.conflicts),
-    ms: String(report.durationMs),
-  });
-  redirect(`/admin/integrations?${params.toString()}`);
-}
-
-async function queueBackfill(): Promise<void> {
-  "use server";
-  await requireRole("owner");
-  const report = enqueueFullBackfill();
-  const params = new URLSearchParams({
-    did: "backfill",
-    products: String(report.products),
-    customers: String(report.customers),
-    orders: String(report.orders),
-  });
-  redirect(`/admin/integrations?${params.toString()}`);
-}
-
-async function retryStuck(): Promise<void> {
-  "use server";
-  await requireRole("owner");
-  const count = retryOutboxRows(["failed", "dead"]);
-  redirect(`/admin/integrations?did=retry&rows=${count}`);
-}
-
-/* ────────────────────────────────────────────────────────────────────────────
-   Kaissa reads
-
-   Raw SQL rather than the query layer: these are only ever read by this one
-   owner-only page, and every one of them is wrapped, because a database file
-   that predates the Kaissa tables must render an empty page rather than a
-   stack trace.
-   ──────────────────────────────────────────────────────────────────────────*/
-
-type SyncRunRow = {
-  id: number;
-  kind: string;
-  startedAt: number;
-  finishedAt: number | null;
-  status: string;
-  pages: number;
-  productsSeen: number;
-  productsUpserted: number;
-  productsDeactivated: number;
-  errorCode: string | null;
-  requestId: string | null;
-  message: string | null;
-};
-
-type OrderStateRow = { state: string; count: number; latestAt: number | null };
-
-type KaissaOrderRowView = {
-  orderId: number;
-  reference: string | null;
-  externalOrderId: string;
-  state: string;
-  orderNumber: string | null;
-  kaissaStatus: string | null;
-  attempts: number;
-  lastErrorCode: string | null;
-  lastHttpStatus: number | null;
-  lastRequestId: string | null;
-  lastUserMessage: string | null;
-  exceptionsJson: string | null;
-  updatedAt: number;
-};
-
-type ListingTotals = { listings: number; orderable: number };
-
-function safely<T>(read: () => T, fallback: T): T {
-  try {
-    return read();
-  } catch {
-    return fallback;
-  }
-}
-
-function readSyncRuns(): SyncRunRow[] {
-  return safely(
-    () =>
-      db.all<SyncRunRow>(sql`
-        select id as id, kind as kind, started_at as startedAt, finished_at as finishedAt,
-               status as status, pages as pages, products_seen as productsSeen,
-               products_upserted as productsUpserted, products_deactivated as productsDeactivated,
-               error_code as errorCode, request_id as requestId, message as message
-        from kaissa_sync_runs
-        order by started_at desc, id desc
-        limit 5
-      `),
-    [],
-  );
-}
-
-function readOrderStates(): OrderStateRow[] {
-  return safely(
-    () =>
-      db.all<OrderStateRow>(sql`
-        select state as state, count(*) as count, max(updated_at) as latestAt
-        from kaissa_orders
-        group by state
-        order by count desc, state asc
-      `),
-    [],
-  );
-}
-
-function readKaissaOrders(): KaissaOrderRowView[] {
-  return safely(
-    () =>
-      db.all<KaissaOrderRowView>(sql`
-        select k.order_id as orderId, o.reference as reference,
-               k.external_order_id as externalOrderId, k.state as state,
-               k.kaissa_order_number as orderNumber, k.kaissa_status as kaissaStatus,
-               k.attempts as attempts, k.last_error_code as lastErrorCode,
-               k.last_http_status as lastHttpStatus, k.last_request_id as lastRequestId,
-               k.last_user_message as lastUserMessage, k.exceptions as exceptionsJson,
-               k.updated_at as updatedAt
-        from kaissa_orders k
-        left join orders o on o.id = k.order_id
-        order by k.updated_at desc, k.id desc
-        limit 15
-      `),
-    [],
-  );
-}
-
-function readListingTotals(): ListingTotals {
-  return safely(
-    () =>
-      db.get<ListingTotals>(sql`
-        select count(*) as listings,
-               coalesce(sum(case when orderable = 1 then 1 else 0 end), 0) as orderable
-        from kaissa_listings
-      `) ?? { listings: 0, orderable: 0 },
-    { listings: 0, orderable: 0 },
-  );
-}
-
-function readQueuedEmails(): number {
-  return safely(
-    () =>
-      db.get<{ count: number }>(sql`
-        select count(*) as count from email_outbox where status = 'queued'
-      `)?.count ?? 0,
-    0,
-  );
-}
 
 /** Kaissa's exception text is typed by shop staff. It renders as text, never as HTML. */
 type ExceptionView = {
@@ -321,21 +147,6 @@ function Tag({
   return <span className={cn(TAG_BASE, TAG_TONE[tone])}>{children}</span>;
 }
 
-const OUTBOX_TONE: Record<string, keyof typeof TAG_TONE> = {
-  pending: "neutral",
-  claimed: "neutral",
-  sent: "good",
-  failed: "bad",
-  dead: "bad",
-};
-
-const LOG_TONE: Record<string, keyof typeof TAG_TONE> = {
-  ok: "good",
-  skipped: "quiet",
-  error: "bad",
-  conflict: "bad",
-};
-
 const DELIVERY_LABELS: Record<string, string> = {
   pending: "Waiting",
   sent: "Delivered",
@@ -378,81 +189,98 @@ function ago(ms: number | null | undefined, now: number): string {
   return "just now";
 }
 
-function readField(value: unknown, key: string): string | null {
-  if (typeof value !== "object" || value === null) return null;
-  const found = (value as Record<string, unknown>)[key];
-  if (typeof found === "string") return found;
-  if (typeof found === "number") return String(found);
-  return null;
-}
-
-/** One line describing what an outbox row is carrying, without dumping JSON. */
-function describePayload(row: PosOutboxRow): string {
-  let data: unknown;
-  try {
-    const parsed: unknown = JSON.parse(row.payload);
-    data = readField(parsed, "entity") != null ? (parsed as { data?: unknown }).data : parsed;
-  } catch {
-    return `#${row.entityId}`;
-  }
-
-  switch (row.entity) {
-    case "order":
-      return readField(data, "reference") ?? readField(data, "externalRef") ?? `#${row.entityId}`;
-    case "product":
-      return readField(data, "sku") ?? `#${row.entityId}`;
-    case "customer":
-      return readField(data, "email") ?? `#${row.entityId}`;
-    case "inventory_movement": {
-      const sku = readField(data, "sku");
-      const delta = readField(data, "delta");
-      if (sku && delta) return `${sku} ${Number(delta) > 0 ? "+" : ""}${delta}`;
-      return sku ?? `#${row.entityId}`;
-    }
-    default:
-      return `#${row.entityId}`;
-  }
-}
-
 function Label({ children }: { children: React.ReactNode }) {
   return <p className="font-mono text-mono-label uppercase text-steel">{children}</p>;
+}
+
+const ENVIRONMENT_WORDS: Record<string, string> = {
+  production: "Production",
+  preview: "Preview",
+  development: "Development",
+  test: "Test",
+};
+
+const SALES_MODE_WORDS: Record<string, { value: string; hint: string }> = {
+  kaissa: {
+    value: "Kaissa",
+    hint: "Orders go to the shop's POS; price and stock come from it.",
+  },
+  standalone: {
+    value: "Standalone",
+    hint: "The website holds price and stock; every order is a reservation.",
+  },
+  demo: {
+    value: "Demo",
+    hint: "Seeded data. Nothing here is a real order or a real customer.",
+  },
+};
+
+const CHAT_PROVIDER_WORDS: Record<string, string> = {
+  gemini: "Gemini (Google), with the privacy notice confirmed",
+  scripted: "Built-in rules — nothing leaves the server",
+  off: "Switched off",
+};
+
+/** One list of sentences from the boot check, under a label. */
+function SentenceList({
+  label,
+  items,
+  tone,
+}: {
+  label: string;
+  items: string[];
+  tone: "bad" | "quiet";
+}) {
+  return (
+    <Card className={cn("mt-s-4", tone === "bad" && "border-torch")} padding="s-5">
+      <Label>{label}</Label>
+      <ul className="mt-s-3 flex flex-col gap-s-2">
+        {items.map((item) => (
+          <li key={item} className={cn("text-small", tone === "bad" ? "text-chrome" : "text-steel")}>
+            {item}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
    Page
    ──────────────────────────────────────────────────────────────────────────*/
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
-
-function one(params: Record<string, string | string[] | undefined>, key: string): string | null {
-  const value = params[key];
-  if (Array.isArray(value)) return value[0] ?? null;
-  return value ?? null;
-}
-
-export default async function IntegrationsPage({
-  searchParams,
-}: {
-  searchParams: SearchParams;
-}) {
+export default async function IntegrationsPage() {
   await requireRole("owner");
 
-  const params = await searchParams;
   const now = requestNow();
 
-  if (!isDatabaseReady()) {
+  if (!(await isDatabaseReady())) {
     return (
       <>
         <PageHeader eyebrow="Admin · integrations" title="Integrations" />
         <Card>
           <p className="text-body text-steel">
-            The database has not been created yet. Run{" "}
-            <code className="text-chrome">npm run db:reset</code> and reload.
+            The database has not been migrated yet. Run{" "}
+            <code className="text-chrome">npm run db:migrate</code> and reload.
           </p>
         </Card>
       </>
     );
   }
+
+  /* ── This deployment ────────────────────────────────────────────────── */
+
+  const boot = checkBoot();
+  const environment = appEnvironment();
+  const demo = demoKind();
+  const sales = salesMode();
+  const payment = paymentMode();
+  const database = databaseMode();
+  const chat = chatConfig();
+  const chatNotes = chatConfigNotes();
+  const jobs = await getJobHealth();
+  const cronProblems = cronSecretProblems();
+  const lateJobs = jobs.filter((job) => job.late || job.failing).length;
 
   /* ── Kaissa ─────────────────────────────────────────────────────────── */
 
@@ -466,46 +294,185 @@ export default async function IntegrationsPage({
     ? await kaissaHealth()
     : { ok: false, apiVersion: null, requestId: null, errorCode: "NOT_CONFIGURED" };
 
-  const syncRuns = readSyncRuns();
+  const { syncRuns, orderStates, kaissaOrders, listings, email } = await getIntegrationsOverview();
   const lastRun = syncRuns[0] ?? null;
-  const orderStates = readOrderStates();
-  const kaissaOrders = readKaissaOrders();
   const exceptions = collectExceptions(kaissaOrders);
-  const listings = readListingTotals();
-  const queuedEmails = readQueuedEmails();
 
   const waiting = orderStates
     .filter((row) => row.state === "pending" || row.state === "failed")
     .reduce((total, row) => total + row.count, 0);
-
-  /* ── The old push API ───────────────────────────────────────────────── */
-
-  const resolution = resolvePosAdapter();
-  const keys = posKeyState();
-  const webhook = webhookSecretState();
-  const summary = outboxSummary(now);
-  const outboxRows = recentOutboxRows(12);
-  const logRows = recentSyncLog(12);
-  const posOpen = inboundPosApiEnabled();
-  const posProblems = [resolution.problem, keys.problem, webhook.problem].filter(
-    (problem): problem is string => problem != null,
-  );
-
-  const did = one(params, "did");
 
   return (
     <>
       <PageHeader
         eyebrow="Admin · integrations"
         title="Integrations"
-        description="Kaissa is the shop's POS and the website pulls from it. The older inbound push API is off, and nothing in the Kaissa integration uses it."
+        description="How this deployment is set up, whether its scheduled jobs are running, and the Kaissa connection. Kaissa is the shop's POS; the website pulls from it and Kaissa never calls the website."
       />
+
+      {/* ══ THIS DEPLOYMENT ═════════════════════════════════════════════ */}
+
+      <Section
+        title="This deployment"
+        description={
+          boot.enforced
+            ? "A live deployment. It refuses to start while anything below is a problem, so if you can read this page, the list is empty."
+            : "Not a live deployment, so missing settings are reported here instead of stopping the server. Production would refuse to start on every problem listed."
+        }
+      >
+        <StatGrid columns={4}>
+          <StatTile
+            label="Environment"
+            value={ENVIRONMENT_WORDS[environment] ?? environment}
+            hint={
+              demo === "shared"
+                ? "Hosted demo: seeded data on a real database, shared by every visitor."
+                : demo === "memory"
+                  ? "Demo in memory: resets whenever the server restarts."
+                  : boot.enforced
+                    ? "Problems stop the server."
+                    : "Problems are reported, not enforced."
+            }
+          />
+          <StatTile
+            label="Sales mode"
+            value={sales == null ? "Not set" : (SALES_MODE_WORDS[sales]?.value ?? sales)}
+            hint={
+              sales == null
+                ? "SALES_MODE is missing or does not work. Checkout refuses orders until it is fixed."
+                : (SALES_MODE_WORDS[sales]?.hint ?? "")
+            }
+          />
+          <StatTile
+            label="Payment"
+            value={payment === "pay_in_store" ? "Pay in store" : payment == null ? "Not usable" : payment}
+            hint={
+              payment === "pay_in_store"
+                ? "Nothing is charged online. An order is unpaid until the counter takes the money."
+                : "PAYMENT_MODE asks for something this site cannot do yet."
+            }
+          />
+          <StatTile
+            label="Database"
+            value={database === "postgres" ? "Postgres" : "In-memory demo"}
+            hint={
+              database === "postgres"
+                ? "DATABASE_URL is set."
+                : "PGlite in this server's memory. Every restart starts again from the seed."
+            }
+          />
+        </StatGrid>
+
+        {boot.problems.length > 0 && (
+          <SentenceList
+            label={`${boot.problems.length} ${boot.problems.length === 1 ? "problem" : "problems"} production would refuse to start on`}
+            items={boot.problems}
+            tone="bad"
+          />
+        )}
+        {boot.warnings.length > 0 && (
+          <SentenceList label="Worth knowing" items={boot.warnings} tone="quiet" />
+        )}
+        {boot.problems.length === 0 && boot.warnings.length === 0 && (
+          <p className="mt-s-4 text-small text-steel">Nothing missing: every setting the boot check looks for is in place.</p>
+        )}
+
+        <Card className="mt-s-4" padding="s-5">
+          <Label>Shop assistant</Label>
+          <Rule className="mt-s-3" />
+          <dl className="mt-s-4 flex flex-col gap-s-3">
+            <Setting label="Answers with" value={CHAT_PROVIDER_WORDS[chat.provider] ?? chat.provider} />
+            {chat.provider === "gemini" && <Setting label="Model" value={chat.model} />}
+          </dl>
+          {chatNotes.length > 0 && (
+            <ul className="mt-s-4 flex flex-col gap-s-2">
+              {chatNotes.map((note) => (
+                <li key={note} className="text-small text-steel">
+                  {note}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </Section>
+
+      {/* ══ SCHEDULED JOBS ══════════════════════════════════════════════ */}
+
+      <Section
+        title="Scheduled jobs"
+        description="The scheduler calls each of these on its own timetable. Late means no successful run inside the job's window — the scheduler has stopped calling it, or every call is failing."
+        className="mt-s-6"
+      >
+        {cronProblems.length > 0 && (
+          <Card className="mb-s-4 border-torch" padding="s-5">
+            <Label>Scheduler secret</Label>
+            <ul className="mt-s-3 flex flex-col gap-s-2">
+              {cronProblems.map((problem) => (
+                <li key={problem} className="text-small text-chrome">
+                  {problem}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        <TableFrame>
+          <Table minWidth={900}>
+            <THead>
+              <tr>
+                <TickHead />
+                <TH>Job</TH>
+                <TH>State</TH>
+                <TH align="right">Last run</TH>
+                <TH align="right">Last success</TH>
+                <TH>Last result</TH>
+              </tr>
+            </THead>
+            <TBody>
+              {jobs.map((job) => (
+                <TR key={job.name}>
+                  <Tick />
+                  <TD>
+                    <span className="block font-mono text-[12px] text-chrome">{job.name}</span>
+                    <span className="mt-s-1 block text-small text-steel">{job.description}</span>
+                  </TD>
+                  <TD>
+                    {job.lastRunAt == null ? (
+                      <StatusPill label="Never run" tone="attention" />
+                    ) : job.failing ? (
+                      <StatusPill label="Failing" tone="attention" />
+                    ) : job.late ? (
+                      <StatusPill label="Late" tone="attention" />
+                    ) : (
+                      <StatusPill label="On time" tone="good" />
+                    )}
+                  </TD>
+                  <TD align="right" mono muted>
+                    <span className="block text-chrome">{ago(job.lastRunAt, now)}</span>
+                    {job.lastStatus != null && <span className="mt-s-1 block">{job.lastStatus}</span>}
+                  </TD>
+                  <TD align="right" mono muted>
+                    {ago(job.lastOkAt, now)}
+                  </TD>
+                  <TD muted>{job.lastDetail ?? "—"}</TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+        </TableFrame>
+        <p className="mt-s-3 text-small text-steel">
+          {lateJobs === 0
+            ? "Every job has succeeded inside its window."
+            : `${lateJobs} ${lateJobs === 1 ? "job needs" : "jobs need"} attention. A job that has never run usually means the scheduler is not set up, or CRON_SECRET is missing.`}
+        </p>
+      </Section>
 
       {/* ══ KAISSA ══════════════════════════════════════════════════════ */}
 
       <Section
         title="Kaissa"
         description="The website reads Kaissa's catalogue and stock, sends web orders in, and reads their status back. Kaissa never calls this website, and the website can never change an order's status."
+        className="mt-s-6"
       >
         <StatGrid columns={4}>
           <StatTile
@@ -795,12 +762,21 @@ export default async function IntegrationsPage({
             <Label>Where problems go</Label>
             <Rule className="mt-s-3" />
             <dl className="mt-s-4 flex flex-col gap-s-3">
-              <Setting label="Queued emails" value={String(queuedEmails)} />
+              <Setting label="Emails waiting to go out" value={String(email.waiting)} />
+              <Setting
+                label="Sender setup"
+                value={
+                  email.setupRejectedAt == null
+                    ? "accepted"
+                    : `refused ${formatDayTime(email.setupRejectedAt)}`
+                }
+                tone={email.setupRejectedAt == null ? "good" : "neutral"}
+              />
               <Setting label="Recipient" value={settings.notifyEmail} />
             </dl>
             <p className="mt-s-4 text-small text-steel">
-              Nothing is sent from this site. Exception alerts, delay warnings, cancellations and
-              appointment requests are written to the outbox and read here.
+              Exception alerts, delay warnings, cancellations and appointment requests are emailed
+              to the shop and logged in the outbox.
             </p>
             <div className="mt-s-4">
               <Button href="/admin/emails" variant="secondary" size="sm">
@@ -809,213 +785,6 @@ export default async function IntegrationsPage({
             </div>
           </Card>
         </div>
-      </Section>
-
-      {/* ══ THE OLD PUSH API ════════════════════════════════════════════ */}
-
-      <Section
-        title="Inbound push API — off"
-        description="The older /api/pos/v1 surface, written before the POS was named, for a till that would push at us. Kaissa pulls, so nothing in the live integration touches it."
-        className="mt-s-7"
-      >
-        {did != null && (
-          <Card className="mb-s-4 border-torch">
-            <p className="font-mono text-small text-chrome">
-              {did === "drain" &&
-                `Drain: ${one(params, "sent") ?? 0} sent · ${one(params, "skipped") ?? 0} recorded · ` +
-                  `${one(params, "failed") ?? 0} retrying · ${one(params, "dead") ?? 0} dead · ` +
-                  `${one(params, "conflicts") ?? 0} conflicts · ${one(params, "ms") ?? 0}ms`}
-              {did === "backfill" &&
-                `Backfill queued: ${one(params, "products") ?? 0} products · ` +
-                  `${one(params, "customers") ?? 0} customers · ${one(params, "orders") ?? 0} orders`}
-              {did === "retry" && `${one(params, "rows") ?? 0} stuck rows returned to the queue`}
-            </p>
-          </Card>
-        )}
-
-        {posProblems.length > 0 && (
-          <Card className="mb-s-4 border-torch">
-            <Label>Configuration</Label>
-            <ul className="mt-s-3 space-y-s-2">
-              {posProblems.map((problem) => (
-                <li key={problem} className="text-small text-chrome">
-                  {problem}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-
-        <div className="grid gap-s-4 lg:grid-cols-3">
-          <Card padding="s-5">
-            <Label>Inbound surface</Label>
-            <div className="mt-s-3 flex flex-wrap gap-s-2">
-              <Tag tone={posOpen ? "bad" : "quiet"}>{posOpen ? "open" : "closed — 404"}</Tag>
-              <Tag tone={inboundPosWebhooksEnabled() ? "bad" : "quiet"}>
-                webhooks {inboundPosWebhooksEnabled() ? "open" : "closed"}
-              </Tag>
-            </div>
-            <Rule className="my-s-4" />
-            <dl className="flex flex-col gap-s-3">
-              <Setting
-                label="POS_API_KEY"
-                value={keys.configured ? "set" : "not set"}
-                tone={keys.configured ? "neutral" : "quiet"}
-              />
-              <Setting
-                label="POS_WEBHOOK_SECRET"
-                value={webhook.configured ? "set" : "not set"}
-                tone={webhook.configured ? "neutral" : "quiet"}
-              />
-            </dl>
-            <p className="mt-s-4 text-small text-steel">
-              With no key set, every route under{" "}
-              <code className="text-chrome">/api/pos/v1</code> answers a bare 404 — not a 401 — so
-              a closed API does not advertise that it exists. This is the correct configuration
-              for this shop.
-            </p>
-          </Card>
-
-          <Card padding="s-5">
-            <Label>Outbound queue</Label>
-            <div className="mt-s-3 flex flex-wrap gap-s-2">
-              <SpecBadge chamfered label="Pending" value={summary.depth.pending} />
-              <SpecBadge chamfered label="Claimed" value={summary.depth.claimed} />
-              <SpecBadge chamfered label="Failed" value={summary.depth.failed} />
-              <SpecBadge chamfered label="Dead" value={summary.depth.dead} />
-              <SpecBadge chamfered label="Sent" value={summary.depth.sent} />
-            </div>
-            <Rule className="my-s-4" />
-            <dl className="flex flex-col gap-s-3">
-              <Setting label="Ready now" value={String(summary.readyNow)} />
-              <Setting label="Oldest waiting" value={ago(summary.oldestPendingAt, now)} />
-              <Setting label="Attempt ceiling" value={String(MAX_DELIVERY_ATTEMPTS)} />
-            </dl>
-          </Card>
-
-          <Card padding="s-5">
-            <Label>Adapter</Label>
-            <p className="mt-s-3 font-mono text-mono-spec text-chrome">{resolution.adapter.id}</p>
-            <p className="mt-s-2 text-small text-steel">{resolution.adapter.label}</p>
-            <Rule className="my-s-4" />
-            <Label>Last exchange</Label>
-            <p className="mt-s-2 font-mono text-mono-spec text-chrome">
-              {summary.lastSentAt ? ago(summary.lastSentAt, now) : "never"}
-            </p>
-            {summary.lastError != null && (
-              <>
-                <Rule className="my-s-4" />
-                <Label>Last failure</Label>
-                <p className="mt-s-2 text-small text-steel">{summary.lastError.message}</p>
-                <p className="mt-s-1 font-mono text-[11px] text-steel">
-                  {ago(summary.lastError.at, now)}
-                </p>
-              </>
-            )}
-          </Card>
-        </div>
-
-        <div className="mt-s-4 flex flex-wrap items-center gap-s-3">
-          <form action={drainNow}>
-            <Button type="submit" variant="secondary" size="sm">
-              Drain the queue
-            </Button>
-          </form>
-          <form action={queueBackfill}>
-            <Button type="submit" variant="ghost" size="sm">
-              Queue full backfill
-            </Button>
-          </form>
-          <form action={retryStuck}>
-            <Button
-              type="submit"
-              variant="ghost"
-              size="sm"
-              disabled={summary.depth.failed + summary.depth.dead === 0}
-            >
-              Retry failed &amp; dead
-            </Button>
-          </form>
-        </div>
-
-        <div className="mt-s-5 grid gap-s-4 xl:grid-cols-2">
-          <div>
-            <Label>Outbox · newest first</Label>
-            <TableFrame className="mt-s-3">
-              <Table minWidth={520}>
-                <THead>
-                  <tr>
-                    <TickHead />
-                    <TH>Entity</TH>
-                    <TH>Record</TH>
-                    <TH>State</TH>
-                    <TH align="right">Tries</TH>
-                  </tr>
-                </THead>
-                <TBody>
-                  {outboxRows.length === 0 && <EmptyRow colSpan={5}>The outbox is empty.</EmptyRow>}
-                  {outboxRows.map((row: PosOutboxRow) => (
-                    <TR key={row.id}>
-                      <Tick />
-                      <TD mono muted>
-                        {row.entity}
-                      </TD>
-                      <TD mono>{describePayload(row)}</TD>
-                      <TD>
-                        <Tag tone={OUTBOX_TONE[row.status] ?? "neutral"}>{row.status}</Tag>
-                      </TD>
-                      <TD align="right" mono muted>
-                        {row.attempts}/{MAX_DELIVERY_ATTEMPTS}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </TableFrame>
-          </div>
-
-          <div>
-            <Label>Recent exchanges · pos_sync_log</Label>
-            <TableFrame className="mt-s-3">
-              <Table minWidth={520}>
-                <THead>
-                  <tr>
-                    <TickHead />
-                    <TH>When</TH>
-                    <TH>Entity</TH>
-                    <TH>Result</TH>
-                    <TH>Message</TH>
-                  </tr>
-                </THead>
-                <TBody>
-                  {logRows.length === 0 && (
-                    <EmptyRow colSpan={5}>Nothing has crossed the boundary yet.</EmptyRow>
-                  )}
-                  {logRows.map((row: PosSyncLogRow) => (
-                    <TR key={row.id}>
-                      <Tick />
-                      <TD mono muted>
-                        {ago(row.occurredAt, now)}
-                      </TD>
-                      <TD mono>{row.entity}</TD>
-                      <TD>
-                        <Tag tone={LOG_TONE[row.status] ?? "neutral"}>{row.status}</Tag>
-                      </TD>
-                      <TD muted>{row.message ?? "—"}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </TableFrame>
-          </div>
-        </div>
-
-        <p className="mt-s-4 max-w-[72ch] text-small text-steel">
-          The endpoints, the DTOs, the webhook signature scheme and the field-authority table are
-          in <code className="text-chrome">docs/POS-INTEGRATION.md</code>, which now opens by
-          saying what this page says: the shop&rsquo;s POS is Kaissa, Kaissa pulls, and this
-          surface is off.
-        </p>
       </Section>
     </>
   );

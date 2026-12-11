@@ -27,7 +27,7 @@ export default async function AccountLayout({
       <header className="border-b border-edge">
         <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-s-4 px-s-4 py-s-4 md:px-s-7">
           <div className="flex items-center gap-s-5">
-            <Link href="/" aria-label="Fahrenheit Tire home" className="inline-flex">
+            <Link href="/" aria-label="BandB home" className="inline-flex">
               <Logo variant="horizontal" size={28} title={null} />
             </Link>
             {/* Signing in lands people here. They still came to buy tires. */}
@@ -67,7 +67,7 @@ export default async function AccountLayout({
       <footer className="border-t border-edge">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-s-3 px-s-4 py-s-5 md:px-s-7">
           <p className="text-small text-steel">
-            Fahrenheit Tire · Markham, Ontario · Est. 2007
+            BandB · Markham, Ontario · Est. 2007
           </p>
           <p className="font-mono text-mono-label uppercase text-steel">
             Order · Install · Store · Swap

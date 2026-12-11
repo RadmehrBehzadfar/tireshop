@@ -11,7 +11,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     <div className="flex min-h-screen flex-col bg-void">
       <header className="border-b border-edge">
         <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-s-4 px-s-4 py-s-4 md:px-s-7">
-          <Link href="/" aria-label="Fahrenheit Tire home" className="inline-flex">
+          <Link href="/" aria-label="BandB home" className="inline-flex">
             <Logo variant="horizontal" size={28} title={null} />
           </Link>
           <span className="hidden font-mono text-mono-label uppercase text-steel sm:inline">

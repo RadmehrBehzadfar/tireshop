@@ -52,8 +52,8 @@ const ADMIN = [
 ];
 
 const LOGINS = {
-  owner: "owner@fahrenheittire.ca",
-  staff: "staff@fahrenheittire.ca",
+  owner: "owner@bandbtire.ca",
+  staff: "staff@bandbtire.ca",
 };
 
 /** Sign in through the real form, so the session cookie is genuinely issued. */

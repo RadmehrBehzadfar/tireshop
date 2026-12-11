@@ -4,9 +4,21 @@ import { randomBytes } from "node:crypto";
 
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 
-import { db, schema } from "@/db";
+import { affected, db, payments, type Tx } from "@/db";
+import { isProduction } from "@/lib/platform/settings";
 
-import type { Authorisation, AuthorizeInput, PaymentProvider } from "./index";
+import { PaymentError } from "./errors";
+import {
+  assertOwnedBy,
+  assertPaymentId,
+  checkRefundFits,
+  cleanReason,
+  paymentSnapshot,
+  refusal,
+  validateAuthorizeInput,
+  validateRefundInput,
+} from "./internal";
+import type { Authorisation, AuthorizeInput, PaymentProvider, RefundInput, RefundOutcome } from "./types";
 
 /**
  * A stand-in for a real card processor, so the whole authorise, POST /orders,
@@ -14,11 +26,17 @@ import type { Authorisation, AuthorizeInput, PaymentProvider } from "./index";
  * runs end to end before one is chosen. It behaves like an
  * authorise-then-capture provider and persists to the payments table.
  *
+ * IT TAKES NO MONEY. It is for tests and local development only, and it
+ * refuses to exist in production: the constructor throws, so neither the
+ * selector in ./index nor a stray `new SimulatedPaymentProvider()` can put
+ * it in front of a real customer.
+ *
  * It never sees a card, and nothing card-like is stored: an opaque reference,
  * the amount, the state and when each change happened.
  *
  *   authorised -> captured   capture(), only while the hold is live
  *   authorised -> voided     void(), live or lapsed
+ *   captured   -> refunded   refund() of whatever is left
  *
  * A channel_total of zero is a real order — the promotions engine can discount
  * a set to nothing — and there is no such thing as a hold on nothing. Such an
@@ -32,78 +50,31 @@ import type { Authorisation, AuthorizeInput, PaymentProvider } from "./index";
 /** Card authorisations typically lapse after about seven days; the simulation holds that long. */
 export const AUTHORISATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-export type PaymentErrorCode =
-  | "INVALID_INPUT"
-  | "ORDER_NOT_FOUND"
-  | "NOT_FOUND"
-  | "VOIDED"
-  | "CAPTURED"
-  | "REFUNDED"
-  | "FAILED"
-  | "EXPIRED";
-
-/**
- * A refused payment operation. It lives beside the provider rather than in
- * ./index so this module never imports its own selector at runtime.
- */
-export class PaymentError extends Error {
-  readonly code: PaymentErrorCode;
-  readonly paymentId: number | null;
-
-  constructor(code: PaymentErrorCode, message: string, paymentId: number | null = null) {
-    super(message);
-    this.name = "PaymentError";
-    this.code = code;
-    this.paymentId = paymentId;
-  }
-}
-
-const { orders, payments } = schema;
-
-const VOID_REASON_MAX = 500;
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-/** Zero is a legitimate amount to settle; a negative one never is. */
-function isAmountCents(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function assertPaymentId(value: unknown): asserts value is number {
-  if (!isPositiveInteger(value)) {
-    throw new PaymentError("INVALID_INPUT", "paymentId must be a positive integer.");
-  }
-}
+/* Kept importable from here: older callers and tests reached it through this module. */
+export { PaymentError } from "./errors";
+export type { PaymentErrorCode } from "./errors";
 
 export class SimulatedPaymentProvider implements PaymentProvider {
-  readonly id = "simulated";
+  readonly id = "simulated" as const;
+  /** Honest on the order: nothing real was charged. */
+  readonly method = "demo" as const;
+  readonly holdsFunds = true;
   private readonly now: () => number;
 
   /** `now` lets a test step past the expiry without waiting a week. */
   constructor(options: { now?: () => number } = {}) {
+    if (isProduction()) {
+      throw new PaymentError(
+        "PROVIDER_UNAVAILABLE",
+        "The simulated payment provider takes no money and is refused in production.",
+      );
+    }
     this.now = options.now ?? (() => Date.now());
   }
 
-  async authorize(input: AuthorizeInput): Promise<Authorisation> {
-    if (!isAmountCents(input.amountCents)) {
-      throw new PaymentError(
-        "INVALID_INPUT",
-        "amountCents must be a whole number of cents, zero or more.",
-      );
-    }
-    if (!isPositiveInteger(input.orderId)) {
-      throw new PaymentError("INVALID_INPUT", "orderId must be a positive integer.");
-    }
-    if (typeof input.orderReference !== "string" || input.orderReference.trim() === "") {
-      throw new PaymentError("INVALID_INPUT", "orderReference is required.");
-    }
-
-    const order = db.select({ id: orders.id }).from(orders).where(eq(orders.id, input.orderId)).get();
-    if (!order) {
-      throw new PaymentError("ORDER_NOT_FOUND", `There is no order ${input.orderId}.`);
-    }
+  async authorize(input: AuthorizeInput, tx?: Tx): Promise<Authorisation> {
+    const handle = tx ?? db;
+    await validateAuthorizeInput(input, handle);
 
     const now = this.now();
     /* Nothing to hold means nothing to capture and nothing to lapse: the row
@@ -114,7 +85,7 @@ export class SimulatedPaymentProvider implements PaymentProvider {
     // Random and opaque: nothing about the order, the amount or the customer can be read from it.
     const reference = `sim_${randomBytes(18).toString("base64url")}`;
 
-    const row = db
+    const [row] = await handle
       .insert(payments)
       .values({
         provider: this.id,
@@ -129,60 +100,65 @@ export class SimulatedPaymentProvider implements PaymentProvider {
         createdAt: now,
         updatedAt: now,
       })
-      .returning({ id: payments.id })
-      .get();
+      .returning({ id: payments.id });
 
-    return { paymentId: row.id, reference, expiresAt };
+    return {
+      paymentId: row.id,
+      reference,
+      expiresAt,
+      paymentStatus: owesNothing ? "paid" : "authorised",
+    };
   }
 
   async capture(paymentId: number): Promise<void> {
     assertPaymentId(paymentId);
     const now = this.now();
 
-    const moved = db
+    const moved = await db
       .update(payments)
       .set({ state: "captured", capturedAt: now, updatedAt: now })
       .where(
         and(
           eq(payments.id, paymentId),
+          eq(payments.provider, this.id),
           eq(payments.state, "authorised"),
           or(isNull(payments.expiresAt), gt(payments.expiresAt, now)),
         ),
       )
-      .run();
-    if (moved.changes === 1) return;
+      .returning({ id: payments.id });
+    if (affected(moved) === 1) return;
 
     // The update missed. The row as it stands now says why.
-    const { state } = this.stateOf(paymentId);
-    switch (state) {
+    const snapshot = await paymentSnapshot(paymentId);
+    assertOwnedBy(snapshot, this.id, paymentId);
+    switch (snapshot.state) {
       case "captured":
         return;
       case "authorised":
-        throw this.refusal(paymentId, "EXPIRED", "Capture refused: the authorisation had expired.");
+        throw await refusal(paymentId, "EXPIRED", "Capture refused: the authorisation had expired.", now);
       case "voided":
-        throw this.refusal(paymentId, "VOIDED", "Capture refused: the payment was voided.");
+        throw await refusal(paymentId, "VOIDED", "Capture refused: the payment was voided.", now);
       case "refunded":
-        throw this.refusal(paymentId, "REFUNDED", "Capture refused: the payment was refunded.");
+        throw await refusal(paymentId, "REFUNDED", "Capture refused: the payment was refunded.", now);
       default:
-        throw this.refusal(paymentId, "FAILED", `Capture refused: the payment is ${state}.`);
+        throw await refusal(paymentId, "FAILED", `Capture refused: the payment is ${snapshot.state}.`, now);
     }
   }
 
   async void(paymentId: number, reason: string): Promise<void> {
     assertPaymentId(paymentId);
     const now = this.now();
-    const voidReason =
-      typeof reason === "string" && reason.trim() !== "" ? reason.trim().slice(0, VOID_REASON_MAX) : null;
 
-    const moved = db
+    const moved = await db
       .update(payments)
-      .set({ state: "voided", voidedAt: now, voidReason, updatedAt: now })
-      .where(and(eq(payments.id, paymentId), eq(payments.state, "authorised")))
-      .run();
-    if (moved.changes === 1) return;
+      .set({ state: "voided", voidedAt: now, voidReason: cleanReason(reason), updatedAt: now })
+      .where(and(eq(payments.id, paymentId), eq(payments.provider, this.id), eq(payments.state, "authorised")))
+      .returning({ id: payments.id });
+    if (affected(moved) === 1) return;
 
-    const { state, amountCents } = this.stateOf(paymentId);
-    switch (state) {
+    const snapshot = await paymentSnapshot(paymentId);
+    assertOwnedBy(snapshot, this.id, paymentId);
+    switch (snapshot.state) {
       case "voided":
         return;
       case "failed":
@@ -192,30 +168,51 @@ export class SimulatedPaymentProvider implements PaymentProvider {
         // An order that owed nothing never held anything and never took
         // anything, so releasing it is already true of it. Saying otherwise
         // would have the shop chasing a hold that does not exist.
-        if (amountCents === 0) return;
-        throw this.refusal(paymentId, "CAPTURED", "Void refused: the payment was already captured.");
+        if (snapshot.amountCents === 0) return;
+        throw await refusal(paymentId, "CAPTURED", "Void refused: the payment was already captured.", now);
       case "refunded":
-        throw this.refusal(paymentId, "REFUNDED", "Void refused: the payment was already refunded.");
+        throw await refusal(paymentId, "REFUNDED", "Void refused: the payment was already refunded.", now);
       default:
-        throw this.refusal(paymentId, "FAILED", `Void refused: the payment is ${state}.`);
+        throw await refusal(paymentId, "FAILED", `Void refused: the payment is ${snapshot.state}.`, now);
     }
   }
 
-  private stateOf(paymentId: number): { state: string; amountCents: number } {
-    const row = db
-      .select({ state: payments.state, amountCents: payments.amountCents })
-      .from(payments)
-      .where(eq(payments.id, paymentId))
-      .get();
-    if (!row) {
-      throw new PaymentError("NOT_FOUND", `There is no payment ${paymentId}.`, paymentId);
-    }
-    return row;
-  }
+  async refund(tx: Tx, input: RefundInput): Promise<RefundOutcome> {
+    validateRefundInput(input);
+    const now = this.now();
 
-  /** Records the refusal on the row for admin, leaving the state alone, and returns the error to throw. */
-  private refusal(paymentId: number, code: PaymentErrorCode, message: string): PaymentError {
-    db.update(payments).set({ lastError: message, updatedAt: this.now() }).where(eq(payments.id, paymentId)).run();
-    return new PaymentError(code, message, paymentId);
+    // Held until the caller's transaction ends, with the refunds row it writes.
+    const snapshot = await paymentSnapshot(input.paymentId, tx, true);
+    assertOwnedBy(snapshot, this.id, input.paymentId);
+    if (snapshot.state === "refunded") {
+      throw new PaymentError("REFUNDED", "Refund refused: the payment was already refunded in full.", input.paymentId);
+    }
+    if (snapshot.state !== "captured") {
+      // A hold is released with void(), not refunded: no money was taken.
+      throw new PaymentError(
+        "NOT_REFUNDABLE",
+        `Refund refused: the payment is ${snapshot.state}, so no money was taken.`,
+        input.paymentId,
+      );
+    }
+    const fullyRefunded = checkRefundFits(input, snapshot);
+
+    if (fullyRefunded) {
+      // Conditional on `captured`, so two full refunds racing cannot both land.
+      const moved = await tx
+        .update(payments)
+        .set({ state: "refunded", lastError: null, updatedAt: now })
+        .where(and(eq(payments.id, input.paymentId), eq(payments.state, "captured")))
+        .returning({ id: payments.id });
+      if (affected(moved) === 0) {
+        throw new PaymentError("REFUNDED", "Refund refused: the payment was refunded meanwhile.", input.paymentId);
+      }
+    }
+
+    return {
+      providerRef: `simref_${randomBytes(12).toString("base64url")}`,
+      method: "card",
+      fullyRefunded,
+    };
   }
 }

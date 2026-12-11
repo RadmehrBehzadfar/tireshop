@@ -5,6 +5,7 @@ import { StatusActions } from "@/components/admin/StatusActions";
 import { AppointmentStatusPill } from "@/components/admin/StatusPill";
 import {
   EmptyRow,
+  Pagination,
   RowLink,
   TBody,
   TD,
@@ -16,11 +17,16 @@ import {
   Tick,
   TickHead,
 } from "@/components/admin/Table";
-import { readEnum } from "@/components/admin/urls";
-import { updateAppointmentStatus } from "@/lib/admin/actions";
-import { listAppointments, type UpcomingAppointment } from "@/lib/admin/queries";
+import { readEnum, readPage } from "@/components/admin/urls";
+import { updateAppointmentStatus } from "@/lib/admin/appointment-actions";
+import {
+  APPOINTMENTS_PER_PAGE,
+  listAppointments,
+  type UpcomingAppointment,
+} from "@/lib/admin/queries";
 import {
   APPOINTMENT_STATUS_LABELS,
+  APPOINTMENT_TRANSITION_VERBS,
   APPOINTMENT_TRANSITIONS,
   APPOINTMENT_TYPE_LABELS,
 } from "@/lib/admin/status";
@@ -30,7 +36,7 @@ import {
   APPOINTMENT_TYPES,
   type AppointmentStatus,
   type AppointmentType,
-} from "@/db";
+} from "@/db/enums";
 import { requireRole } from "@/lib/auth/session";
 
 /**
@@ -86,20 +92,25 @@ export default async function AppointmentsPage({
       [...APPOINTMENT_STATUSES, "all"],
       "all",
     ),
+    page: readPage(params),
   };
 
   const data = await listAppointments(filters);
   const { now, rows } = data;
   const today = startOfDay(now);
 
-  // Rows arrive ordered by slot, so consecutive rows sharing a day are the
-  // day's block. No sorting here, no map keyed on a formatted date string.
+  // Rows arrive ordered by slot — forwards for upcoming, backwards from the
+  // latest for the past and the whole book — so consecutive rows sharing a day
+  // are the day's block. Within a day the board always reads morning first.
   const days: { day: number; rows: UpcomingAppointment[] }[] = [];
   for (const row of rows) {
     const day = startOfDay(row.startsAt);
     const last = days[days.length - 1];
     if (last != null && last.day === day) last.rows.push(row);
     else days.push({ day, rows: [row] });
+  }
+  for (const entry of days) {
+    entry.rows.sort((a, b) => a.startsAt - b.startsAt || a.bay - b.bay || a.id - b.id);
   }
 
   const todayRows = days.find((entry) => entry.day === today)?.rows ?? [];
@@ -219,7 +230,7 @@ export default async function AppointmentsPage({
             width: "w-[210px]",
           },
         ]}
-        resultLabel={`${rows.length} ${rows.length === 1 ? "job" : "jobs"} across ${
+        resultLabel={`${data.total} ${data.total === 1 ? "job" : "jobs"} · this page spans ${
           days.length
         } ${days.length === 1 ? "day" : "days"} · ${WINDOW_LABELS[filters.window].toLowerCase()}`}
       />
@@ -254,11 +265,25 @@ export default async function AppointmentsPage({
         </Table>
       </TableFrame>
 
+      <Pagination
+        path={PATH}
+        params={{
+          window: filters.window === "upcoming" ? undefined : filters.window,
+          type: filters.type === "all" ? undefined : filters.type,
+          status: filters.status === "all" ? undefined : filters.status,
+        }}
+        page={data.page}
+        pageCount={data.pageCount}
+        total={data.total}
+        unit={`${data.total === 1 ? "job" : "jobs"} · ${APPOINTMENTS_PER_PAGE} to a page`}
+      />
+
       <Footnote>
         Slot times are Toronto time on a 24-hour clock. A job can only be moved to a state the
-        shop actually allows next — a booking goes confirmed, on the ramp, or cancelled, and a
-        finished job stays finished. Every move is written to the audit log against your
-        account.
+        shop actually allows next — a booking goes confirmed, on the ramp, no-show or cancelled,
+        and a finished job stays finished. Cancelling gives the slot back; open a job to move it to
+        another slot or note what the tech found. Every move is written to the audit log against
+        your account.
       </Footnote>
     </>
   );
@@ -315,7 +340,10 @@ function DayBlock({
 
       {rows.map((appointment) => {
         const status = appointment.status as AppointmentStatus;
-        const transitions = APPOINTMENT_TRANSITIONS[status] ?? [];
+        // A slot that has passed cannot be re-booked (the action refuses it too).
+        const transitions = (APPOINTMENT_TRANSITIONS[status] ?? []).filter(
+          (next) => next !== "booked" || appointment.startsAt > now,
+        );
 
         return (
           <TR key={appointment.id}>
@@ -330,9 +358,9 @@ function DayBlock({
               {appointment.bay}
             </TD>
             <TD>
-              <span className="block">
+              <RowLink href={`/admin/appointments/${appointment.id}`}>
                 {APPOINTMENT_TYPE_LABELS[appointment.type] ?? appointment.type}
-              </span>
+              </RowLink>
               <span className="mt-s-1 block font-mono text-[11px] text-steel">
                 {appointment.reference}
               </span>
@@ -373,7 +401,7 @@ function DayBlock({
                   id={appointment.id}
                   options={transitions.map((next) => ({
                     value: next,
-                    label: APPOINTMENT_STATUS_LABELS[next],
+                    label: APPOINTMENT_TRANSITION_VERBS[next],
                   }))}
                   emptyMessage={`${APPOINTMENT_STATUS_LABELS[status]} — closed out.`}
                 />

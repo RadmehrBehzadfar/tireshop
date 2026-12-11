@@ -1,6 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import {
+  CustomerCloseForm,
+  CustomerContactForm,
+  CustomerEmailChangeForm,
+  CustomerOptOutForm,
+  CustomerResetLinkForm,
+} from "@/components/admin/CustomerHelp";
 import { DataPoint, PageHeader, Section } from "@/components/admin/Shell";
 import { StatGrid, StatTile } from "@/components/admin/Stat";
 import {
@@ -25,13 +32,19 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { SpecBadge } from "@/components/ui";
+import {
+  closeCustomerAccountAction,
+  saveCustomerContactAction,
+  sendCustomerResetLinkAction,
+  startCustomerEmailChangeAction,
+} from "@/lib/admin/customer-actions";
 import { PROMOTION_TYPE_LABELS } from "@/lib/admin/describe";
-import { getCustomerDetail } from "@/lib/admin/queries";
-import { APPOINTMENT_TYPE_LABELS, FULFILMENT_LABELS } from "@/lib/admin/status";
+import { getCustomerDetail, isRowId, type CustomerConsentEvent } from "@/lib/admin/queries";
+import { APPOINTMENT_TYPE_LABELS, FULFILMENT_LABELS, formatStoredCents } from "@/lib/admin/status";
 import { formatClock, formatDay, formatDayGap, formatDayTime } from "@/lib/admin/time";
 import type { PromotionType } from "@/db";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
+import { recordStaffOptOutAction } from "@/lib/compliance/staff-actions";
 
 const ACCOUNT_LABELS: Record<string, string> = {
   retail: "Retail account",
@@ -42,6 +55,27 @@ const SEASON_LABELS: Record<string, string> = {
   winter: "Winter set",
   summer: "Summer set",
 };
+
+const CONSENT_KIND_LABELS: Record<string, string> = {
+  marketing_email: "Offers and news",
+  service_reminders: "Swap-season reminders",
+  terms_of_sale: "Terms of sale",
+  privacy_policy: "Privacy policy",
+};
+
+const CONSENT_SOURCE_LABELS: Record<string, string> = {
+  register: "at sign-up",
+  account: "in their account",
+  checkout: "at checkout",
+  unsubscribe_link: "by unsubscribe link",
+  staff: "told the shop",
+  import: "imported",
+};
+
+function consentSource(event: CustomerConsentEvent): string {
+  const how = CONSENT_SOURCE_LABELS[event.source] ?? event.source;
+  return event.recordedByName == null ? how : `${how} · recorded by ${event.recordedByName}`;
+}
 
 /**
  * One customer, whole. Their order history, the cars behind those orders, what
@@ -56,12 +90,15 @@ export default async function CustomerDetailPage({
 
   const { id } = await params;
   const customerId = Number(id);
-  if (!Number.isInteger(customerId)) notFound();
+  if (!isRowId(customerId)) notFound();
 
   const detail = await getCustomerDetail(customerId);
   if (detail == null) notFound();
 
-  const { customer, now } = detail;
+  // Reading it was recorded as a staff access by getCustomerDetail (P-089).
+  const { customer, now, consent } = detail;
+  const isOwner = detail.actor.isOwner;
+  const open = customer.deletedAt == null;
   const redeemedCents = detail.redemptions.reduce(
     (total, redemption) => total + redemption.amountCents,
     0,
@@ -77,6 +114,7 @@ export default async function CustomerDetailPage({
             {ACCOUNT_LABELS[customer.accountType] ?? customer.accountType} ·{" "}
             {customer.city ?? "no city on file"} · on the books since{" "}
             {formatDay(customer.createdAt)}
+            {customer.deletedAt != null && ` · account closed ${formatDay(customer.deletedAt)}`}
           </>
         }
         actions={
@@ -103,16 +141,16 @@ export default async function CustomerDetailPage({
         />
         <StatTile
           label="Lifetime value"
-          value={formatCents(customer.lifetimeCents)}
+          value={formatStoredCents(customer.lifetimeCents)}
           hint={
             customer.discountCents === 0
               ? "Nothing came off these orders."
-              : `after −${formatCents(customer.discountCents)} of discount`
+              : `after −${formatStoredCents(customer.discountCents)} of discount`
           }
         />
         <StatTile
           label="Average order"
-          value={customer.orderCount === 0 ? "—" : formatCents(customer.averageCents)}
+          value={customer.orderCount === 0 ? "—" : formatStoredCents(customer.averageCents)}
           hint={
             detail.cadenceDays == null
               ? "Needs two orders before a rhythm shows."
@@ -186,9 +224,9 @@ export default async function CustomerDetailPage({
                         <MoneyTD muted={order.discountCents === 0}>
                           {order.discountCents === 0
                             ? "—"
-                            : `−${formatCents(order.discountCents)}`}
+                            : `−${formatStoredCents(order.discountCents)}`}
                         </MoneyTD>
-                        <MoneyTD>{formatCents(order.totalCents)}</MoneyTD>
+                        <MoneyTD>{formatStoredCents(order.totalCents)}</MoneyTD>
                       </TR>
                     ))
                   )}
@@ -198,7 +236,7 @@ export default async function CustomerDetailPage({
             <p className="mt-s-3 text-small text-steel">
               {detail.cancelled.orders === 0
                 ? "Nothing cancelled or refunded on this account."
-                : `${detail.cancelled.orders} of these were cancelled or refunded, worth ${formatCents(
+                : `${detail.cancelled.orders} of these were cancelled or refunded, worth ${formatStoredCents(
                     detail.cancelled.valueCents,
                   )}. That money is not counted in the lifetime figure above.`}
             </p>
@@ -232,7 +270,7 @@ export default async function CustomerDetailPage({
                         <TD align="right" mono>
                           {row.qty}
                         </TD>
-                        <MoneyTD>{formatCents(row.revenueCents)}</MoneyTD>
+                        <MoneyTD>{formatStoredCents(row.revenueCents)}</MoneyTD>
                       </TR>
                     ))}
                   </TBody>
@@ -292,14 +330,14 @@ export default async function CustomerDetailPage({
                           <TD mono muted>
                             {formatDay(redemption.redeemedAt)}
                           </TD>
-                          <MoneyTD>−{formatCents(redemption.amountCents)}</MoneyTD>
+                          <MoneyTD>−{formatStoredCents(redemption.amountCents)}</MoneyTD>
                         </TR>
                       ))}
                     </TBody>
                   </Table>
                 </TableFrame>
                 <p className="mt-s-3 text-small text-steel">
-                  {formatCents(redeemedCents)} handed to this customer across{" "}
+                  {formatStoredCents(redeemedCents)} handed to this customer across{" "}
                   {detail.redemptions.length}{" "}
                   {detail.redemptions.length === 1 ? "redemption" : "redemptions"}.
                 </p>
@@ -313,21 +351,103 @@ export default async function CustomerDetailPage({
           <Panel title="Contact">
             <div className="flex flex-col gap-s-3">
               <DataPoint label="Email" value={customer.email} mono />
-              <DataPoint label="Phone" value={customer.phone ?? "Not given"} mono />
               <DataPoint label="City" value={customer.city ?? "Not given"} />
-              <DataPoint
-                label="Marketing email"
-                value={customer.marketingOptIn ? "Opted in" : "Opted out"}
-              />
               <DataPoint
                 label="Account"
                 value={`#${customer.id} · ${customer.role} · ${customer.accountType}`}
                 mono
               />
-              {customer.notes != null && (
-                <p className="border-t border-edge pt-s-3 text-small text-steel">
-                  {customer.notes}
+              {open ? (
+                <div className="border-t border-edge pt-s-3">
+                  <CustomerContactForm
+                    userId={customer.id}
+                    phone={customer.phone}
+                    notes={customer.notes}
+                    action={saveCustomerContactAction}
+                  />
+                </div>
+              ) : (
+                <>
+                  <DataPoint label="Phone" value={customer.phone ?? "Not given"} mono />
+                  {customer.notes != null && (
+                    <p className="border-t border-edge pt-s-3 text-small text-steel">{customer.notes}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </Panel>
+
+          {open ? (
+            <Panel title="Account help">
+              <div className="flex flex-col gap-s-5">
+                <HelpBlock title="Password">
+                  <CustomerResetLinkForm userId={customer.id} action={sendCustomerResetLinkAction} />
+                </HelpBlock>
+                <HelpBlock title="Email address">
+                  {isOwner ? (
+                    <CustomerEmailChangeForm userId={customer.id} action={startCustomerEmailChangeAction} />
+                  ) : (
+                    <p className="text-small text-steel">
+                      Moving an account to a new address is the owner&rsquo;s job: ask them, with the new
+                      address the customer gave you.
+                    </p>
+                  )}
+                </HelpBlock>
+                {isOwner && (
+                  <HelpBlock title="Close the account">
+                    <CustomerCloseForm
+                      userId={customer.id}
+                      email={customer.email}
+                      action={closeCustomerAccountAction}
+                    />
+                  </HelpBlock>
+                )}
+              </div>
+            </Panel>
+          ) : (
+            <Panel title="Account help">
+              <p className="text-small text-steel">
+                This account is closed and its personal details are erased. There is nothing to send it
+                and nobody to call.
+              </p>
+            </Panel>
+          )}
+
+          <Panel title={`Email consent · ${consent.events.length}`}>
+            <div className="flex flex-col gap-s-4">
+              <div className="flex flex-col gap-s-3">
+                <DataPoint
+                  label="Offers and news"
+                  value={consent.marketingEmail ? "May be sent" : "Not to be sent"}
+                />
+                <DataPoint
+                  label="Swap-season reminders"
+                  value={consent.serviceReminders ? "May be sent" : "Stopped"}
+                />
+              </div>
+              {consent.events.length === 0 ? (
+                <p className="text-small text-steel">
+                  Nothing recorded for this address: no sign-up box ticked, no unsubscribe.
                 </p>
+              ) : (
+                <ol className="flex flex-col gap-s-3 border-t border-edge pt-s-3">
+                  {consent.events.map((event) => (
+                    <li key={event.id} title={event.wording}>
+                      <p className="text-small text-chrome">
+                        {CONSENT_KIND_LABELS[event.kind] ?? event.kind} ·{" "}
+                        {event.action === "granted" ? "given" : "withdrawn"}
+                      </p>
+                      <p className="mt-s-1 font-mono text-[11px] text-steel">
+                        {formatDayTime(event.occurredAt)} · {consentSource(event)}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {open && (
+                <div className="border-t border-edge pt-s-3">
+                  <CustomerOptOutForm userId={customer.id} action={recordStaffOptOutAction} />
+                </div>
               )}
             </div>
           </Panel>
@@ -406,7 +526,7 @@ export default async function CustomerDetailPage({
                     </p>
                     <p className="mt-s-2 text-small text-steel">
                       {SEASON_LABELS[contract.season] ?? contract.season} ·{" "}
-                      {contract.tireCount} tires · {formatCents(contract.priceCents)} the season
+                      {contract.tireCount} tires · {formatStoredCents(contract.priceCents)} the season
                       {contract.autoRenew ? " · auto-renews" : ""}
                     </p>
                     {contract.tireDescription != null && (
@@ -498,7 +618,7 @@ export default async function CustomerDetailPage({
                 value={
                   detail.cancelled.orders === 0
                     ? "None"
-                    : `${detail.cancelled.orders} · ${formatCents(detail.cancelled.valueCents)}`
+                    : `${detail.cancelled.orders} · ${formatStoredCents(detail.cancelled.valueCents)}`
                 }
                 mono
               />
@@ -512,6 +632,16 @@ export default async function CustomerDetailPage({
         </div>
       </div>
     </>
+  );
+}
+
+/** One job inside the Account help panel. */
+function HelpBlock({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="border-t border-edge pt-s-4 first:border-t-0 first:pt-0">
+      <h3 className="mb-s-2 font-body text-small normal-case text-chrome">{title}</h3>
+      {children}
+    </div>
   );
 }
 

@@ -92,6 +92,27 @@ function LoadingDots() {
   );
 }
 
+/**
+ * The label rolls up on hover and an identical copy rolls in beneath it. The copy
+ * is hidden from assistive tech, so the button still has one name. Nothing here
+ * changes the button's size: the clip is exactly the label's own box.
+ */
+function RollingLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="relative inline-flex overflow-clip">
+      <span className="motion-safe:transition-transform motion-safe:duration-[320ms] motion-safe:ease-machined motion-safe:group-hover:-translate-y-full">
+        {children}
+      </span>
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-full motion-safe:transition-transform motion-safe:duration-[320ms] motion-safe:ease-machined motion-safe:group-hover:-translate-y-full"
+      >
+        {children}
+      </span>
+    </span>
+  );
+}
+
 export const Button = React.forwardRef<
   HTMLButtonElement | HTMLAnchorElement,
   ButtonProps
@@ -116,8 +137,10 @@ export const Button = React.forwardRef<
       {children}
       <LoadingDots />
     </span>
-  ) : (
+  ) : inert ? (
     children
+  ) : (
+    <RollingLabel>{children}</RollingLabel>
   );
 
   const content = (
@@ -141,7 +164,7 @@ export const Button = React.forwardRef<
      on the child. The shell hugs the child exactly, so the 2px ring at 2px
      offset still traces the button's own box. */
   const shellClass = cn(
-    "group inline-flex max-w-full align-middle no-underline",
+    "group inline-flex max-w-full align-middle no-underline motion-safe:transition-transform motion-safe:duration-[120ms] motion-safe:active:translate-y-px",
     inert ? "pointer-events-none" : "cursor-pointer",
     className,
   );
@@ -158,7 +181,7 @@ export const Button = React.forwardRef<
         className={cn(
           "inline-flex grow p-px",
           geometry.borderChamfer,
-          disabled ? "bg-panel-2" : "bg-edge group-hover:bg-steel",
+          disabled ? "bg-panel-2" : "bg-edge group-hover:bg-steel motion-safe:transition-colors motion-safe:duration-[220ms]",
         )}
       >
         <span
@@ -170,7 +193,7 @@ export const Button = React.forwardRef<
             "bg-void px-[23px]",
             disabled
               ? "text-disabled-text"
-              : "text-chrome group-hover:bg-panel",
+              : "text-chrome group-hover:bg-panel motion-safe:transition-colors motion-safe:duration-[220ms]",
           )}
         >
           {content}
@@ -188,7 +211,7 @@ export const Button = React.forwardRef<
           "px-s-4",
           disabled
             ? "text-disabled-ghost"
-            : "text-steel group-hover:bg-panel group-hover:text-chrome",
+            : "text-steel group-hover:bg-panel group-hover:text-chrome motion-safe:transition-colors motion-safe:duration-[220ms]",
         )}
       >
         {content}
@@ -205,7 +228,9 @@ export const Button = React.forwardRef<
           "px-s-5",
           disabled
             ? "bg-edge text-steel"
-            : "bg-torch text-void group-hover:bg-torch-dark",
+            : /* Torch at rest, a Torch Dark edge sweeping in along the chamfer's
+                 own angle on hover, and resting on the locked hover value. */
+              "bg-[linear-gradient(115deg,var(--color-torch-dark)_0_50%,var(--color-torch)_50%_100%)] bg-[length:240%_100%] bg-[position:100%_0] text-void group-hover:bg-[position:0_0] motion-safe:transition-[background-position] motion-safe:duration-[420ms] motion-safe:ease-machined",
         )}
       >
         {content}

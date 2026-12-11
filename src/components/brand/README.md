@@ -1,136 +1,95 @@
-# Fahrenheit Tire — logo system
+# BandB — logo system
 
-The mark is a chamfered plate with an F cut into it and one Torch-orange terminal
-on the upper arm. It is a machined part, not a tire. The degree mark carries the
-name. Geometry is reproduced verbatim from section 07 of the brand foundation
-board (`designPrototype/Fahrenheit Tire - Brand Foundation.dc.html`); nothing
-here was redrawn by eye.
+The mark is a **B and the same B turned over**, facing each other across a slot.
+Where their waist notches meet they open a square pocket, and the Torch diamond
+sits in it: the diamond is the "and". Built like a machined part: straight bars
+and 45° cuts, no curves.
 
-## Files
+Turn the pair half a revolution about the slot and each letter lands where the
+other was, seen from behind, which is the other letter. The mark is the same
+every 180°. The interactive logo is built on that: it can be spun like a wheel
+on a balancer and always comes to rest on the logo.
+
+## One geometry, everything drawn from it
 
 | File | What it is |
 |------|-----------|
-| `src/components/brand/Logo.tsx` | The component. Inline SVG, all five variants, `currentColor`-aware. Use this everywhere inside the app. |
-| `public/logo-primary.svg` | 60px mark + wordmark beside it, over `TIRE` in mono. Site header, shop signage, vehicle livery, invoices. |
-| `public/logo-horizontal.svg` | 44px mark + `FAHRENHEIT° TIRE` on one line. Email headers, banner ads, receipt footers, storage tags. |
-| `public/logo-stacked.svg` | 72px mark centred over the wordmark. Social posts, shop window, workwear back, sponsor boards. |
-| `public/logo-icon.svg` | Mark only, `viewBox="0 0 96 96"`. Favicon, app icon, social avatar. |
-| `public/logo-mono.svg` | Single colour, `currentColor`, no orange terminal, 6-unit plate. Embroidery and vinyl cutting. |
+| `src/lib/brand/mark.js` | **The source.** The mark's construction (`UNITS`), its polygons, the outlined wordmark, every lockup and `svgMarkup()`. Plain JS, no DOM, no imports, so it runs on the server, in the browser, in scripts and on other websites. Types in `mark.d.ts`. |
+| `src/lib/brand/bandb-logo.js` | The `<bandb-logo>` custom element: the mark as a solid you can handle. Canvas 2D, no dependencies. |
+| `src/components/brand/Logo.tsx` | The static logo as a React component. Use it wherever the logo is just shown. |
+| `src/components/brand/InteractiveLogo.tsx` | `<bandb-logo>` around `<Logo>`: the static logo is server-rendered and stays for no-JS and reduced motion. |
+| `scripts/brand-kit.mjs` | `npm run brand` writes everything below from the geometry. |
+| `public/logo-*.svg` | Files for anything outside the app: print and sign vendors, email, partner pages. |
+| `src/app/icon.svg`, `favicon.ico`, `apple-icon.png` | The tile, as the favicon and home-screen icon. |
+| `brand-kit/` | The portable logo for another website. See `brand-kit/README.md`. |
 
-The `public/*.svg` files are for anything outside the app — a print vendor, an
-email template, a sign shop, a supplier's partner page. Inside the app, use the
-component: it inherits `currentColor` and never fetches a second file.
+Change the logo in `mark.js`, then run `npm run brand`. The test in
+`src/lib/brand/__tests__/mark.test.mjs` fails while any written file is stale,
+and holds the geometry to its promises: exact mirror symmetry, the half-turn
+identity, metal left round every counter, and the diamond's clearance.
 
-## Using the component
+## Lockups
+
+| Variant | Native mark height | Use |
+|---------|-------------------|-----|
+| `horizontal` | 44 | Mark beside **BandB** on one line. The site header, email, receipts. |
+| `primary` | 60 | Mark beside **BandB** over `TIRE` in mono. Documents, the shop sign, the van. |
+| `stacked` | 72 | Mark over **BandB** over `TIRE`. Social, window vinyl, workwear. |
+| `icon` | 96 | The mark alone. |
+| `mono` | 96 | The mark in one colour, diamond included. Embroidery, vinyl, stamps. |
+| `tile` | 96 (tile) | The mark on a Void plate with the UI chamfer. Favicon, app icon, avatar. |
 
 ```tsx
 import { Logo } from "@/components/brand/Logo";
+import { InteractiveLogo } from "@/components/brand/InteractiveLogo";
 
-<Logo variant="horizontal" />                        // defaults: 44px mark
-<Logo variant="primary" size={48} />                 // mark height in px
-<Logo variant="icon" size={24} className="text-chrome" />
-<Logo variant="stacked" title={null} />              // decorative, aria-hidden
+<Logo variant="horizontal" size={26} title={null} />          // size = mark height in px
+<Logo variant="primary" size={44} light />                     // on a light ground: TIRE goes to the ink
+<InteractiveLogo variant="horizontal" size={26} behavior="hover" title={null} />  // the header
+<InteractiveLogo variant="mark" size={200} behavior="play" intro />               // the brand page
 ```
 
-`size` is always **the rendered height of the mark in px**, not the width of the
-lockup — the mark is the module everything else is measured from. Overall width
-follows from the variant:
+`public/` carries each colour lockup twice: `logo-<variant>.svg` (Chrome letters,
+for dark grounds) and `logo-<variant>-light.svg` (Void letters and `TIRE`, for
+light ones), plus `logo-mono.svg` (`currentColor`) and `logo-tile.svg`.
 
-| Variant | Default `size` | Rendered width | Rendered height |
-|---------|---------------|----------------|-----------------|
-| `primary` | 60 | `size × 5.287` | `size × 0.984` |
-| `horizontal` | 44 | `size × 7.109` | `size × 0.995` |
-| `stacked` | 72 | `size × 2.772` | `size × 1.842` |
-| `icon` | 64 | `size` | `size` |
-| `mono` | 46 | `size` | `size` |
+## Colour
 
-Those multipliers hold at the default plate weight; below 30px the plate
-thickens and the box grows by a fraction of a percent, so read the rendered
-`width`/`height` off the element rather than assuming the ratio.
+Chrome letters on dark, Void letters on light, the diamond always Torch, `TIRE`
+Steel on dark. Nothing else. The component takes `currentColor` for the letters.
 
-**Colour.** Every Chrome-valued part — the plate, the F, `FAHRENHEIT` — is
-`currentColor`, so the logo takes the colour of whatever it sits in. The degree
-mark and the F terminal are always Torch (`--color-torch`); `TIRE` in the primary
-and stacked lockups is always Steel (`--color-steel`). Do not override them.
+## The interactive logo
 
-**Accessibility.** The component renders `role="img"` with a `<title>` and
-`aria-label`. Pass `title={null}` when the logo sits directly beside the same
-words in text, so a screen reader does not read the name twice.
+- **play** (the brand page): drag to spin; flick and it coasts, slows and is
+  caught by the next face; tap to turn it over (one half turn); tap the diamond
+  and it turns a quarter, like a nut nipped up; it leans toward the pointer and
+  the light moves across it. Keyboard: Enter or Space turns it over, the arrow
+  keys choose the direction, Escape squares it up.
+- **hover** (the header): one half turn when the pointer arrives. A tap is left
+  to the link around it.
+- Lit by the brand's studio set (the warm key, cool rim and ambient of
+  `src/lib/tire/camera.ts`), so the logo and the tire look shot on one set.
+- Nothing runs while it is at rest. With reduced motion asked for, or no
+  JavaScript, it is the static logo.
 
-## Clear space
+## Clear space and minimum sizes
 
-Clear space on all sides equals the height of the F's stem — 48 of the mark's 96
-units, so **half the mark's height**. Nothing else enters that band: no type, no
-rule, no photograph edge, no button.
-
-| Variant at default size | Clear space |
-|-------------------------|-------------|
-| `primary` (mark 60) | 30px |
-| `horizontal` (mark 44) | 22px |
-| `stacked` (mark 72) | 36px |
-| `icon` (mark 64) | 32px |
-
-In general: `clear space = size / 2`.
-
-## Minimum sizes
-
-- **Horizontal lockup: 120px wide** (`size={17}` → 121px). Below that the
-  wordmark counters close up. Note that at this size the mark is in its heaviest
-  band, so the F's terminal is already gone and the degree mark is carrying the
-  Torch on its own — which is exactly what it is for.
-- **Icon on screen: 24px.** `Logo.tsx` handles the small-size geometry from
-  `size` alone. Plate weight bands: 4.5 (lockup mark ≥56px), 5 (mark standing
-  alone ≥56px), 5.5 (≥44), 7 (≥30), 10 (<30). Below 30px the plate also pulls in
-  a unit so the thicker stroke does not eat the chamfers, and **below 24px the F
-  drops its orange terminal** — a 9-unit block under a pixel wide reads as dirt,
-  not as an accent.
-- **Icon in print: 12mm.**
-- **Single colour stitched: 18mm wide.**
-
-Two more limits follow from the mono `TIRE` line, which must not fall below 8px:
-
-- Do not use the **primary** lockup below `size={40}` (≈212px wide) — use
-  `horizontal` instead.
-- Do not use the **stacked** lockup below `size={48}` (≈133px wide).
+- **Clear space:** half the mark's height on every side.
+- **Mark on screen:** 16px tall. **In print:** 8mm.
+- **Horizontal lockup:** 120px wide.
+- **Primary and stacked:** no smaller than 40px of mark, where `TIRE` reaches 8px.
+  Below that, use `horizontal`.
 
 ## Never
 
-- Never on a photograph without a Void panel behind it.
-- Never stretched — always scale proportionally.
-- Never outlined, rotated, or given a shadow or a glow. There are no shadows and
-  no glows anywhere in this system.
-- Never drop the degree mark, and never render it in anything but Torch. It is
-  part of the wordmark, not decoration.
-- Never rebuild a lockup by setting the wordmark in live type beside the icon.
-  The gap, the baselines, the tracking and the F→A kern are already baked into
-  the geometry these files ship.
-- Never add colours. Chrome, Torch and Steel are the only values in the mark.
+- Stretched, outlined, rotated in 2D, re-coloured, or given a shadow or a glow.
+- The wordmark rebuilt in live type: the files are outlines (Archivo 900 and
+  JetBrains Mono 500, taken from the site's own font files; Archivo kerns no pair
+  in "BandB", checked against Chromium's shaping).
+- The diamond dropped from a colour logo, or in any colour but Torch.
 
 ## For print, sign and cut vendors
 
-**The wordmark in every `.svg` is real outlined path geometry, not `<text>`.**
-Archivo and JetBrains Mono are *not* required to open, place, RIP or cut these
-files, and the lettering cannot reflow into a substitute face. The outlines were
-taken from the shipped font binaries at the locked weights (Archivo 900,
-JetBrains Mono 500) and verified pixel-for-pixel against live text rendering at
-300px — including the one kern pair the font applies between `F` and `A`.
-
-Two things a vendor still needs to know:
-
-- In the four colour files the **plate is a stroked path** (`stroke-width` 4.5 to
-  5.5 in the mark's 96-unit space), matching the board exactly. Expand or outline
-  the stroke before sending it to a cutter.
-- `logo-mono.svg` is already fully expanded: the plate is a filled `evenodd`
-  outline and the F is filled bars. **This is the file for embroidery, vinyl and
-  any single-colour reproduction.** It uses `currentColor`, so one file serves
-  Chrome on Void, Void on Chrome and all-Torch — set the colour at placement.
-
-Every file is self-contained: no external references, no embedded rasters, no
-fonts, no filters.
-
-## Regenerating
-
-The outlines are static, checked-in geometry. If a lockup ever needs to change
-(new tracking, a new size, a fourth variant), regenerate the paths from the font
-binaries rather than editing path data by hand — nudging outlined lettering is
-how a wordmark silently stops being Archivo.
+Every file is outlines and filled shapes: no fonts, no strokes to expand, no
+rasters, no filters. `logo-mono.svg` is the single-colour file for embroidery and
+vinyl; it uses `currentColor`, so set the colour at placement.

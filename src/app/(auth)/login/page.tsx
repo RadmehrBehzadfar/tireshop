@@ -4,10 +4,11 @@ import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { Rule } from "@/components/ui";
 import { getSession, landingPathFor, safeNextPath } from "@/lib/auth/session";
+import { isDemo } from "@/lib/platform/settings";
 
 export const metadata: Metadata = {
   title: "Sign in",
-  description: "Sign in to your Fahrenheit Tire account.",
+  description: "Sign in to your BandB account.",
   robots: { index: false, follow: false },
 };
 
@@ -39,7 +40,8 @@ export default async function LoginPage({
         </p>
       </header>
 
-      <LoginForm next={next} />
+      {/* The demo panel exists only on the hosted demo; a real shop never lists a login. */}
+      <LoginForm next={next} showDemo={isDemo()} />
     </div>
   );
 }

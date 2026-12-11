@@ -1,3 +1,4 @@
+import { Kinetic } from "@/components/motion/Kinetic";
 import type { Metadata } from "next";
 
 import {
@@ -9,6 +10,7 @@ import {
   vehicleLabel,
 } from "@/components/auth/format";
 import { AppointmentStatusChip, StorageStatusChip } from "@/components/auth/StatusChip";
+import { SHOP } from "@/components/shop/shop-info";
 import { Button, Card, Chip, Rule, SpecBadge } from "@/components/ui";
 import { TireViewer } from "@/components/tire/TireViewer";
 import type { TirePattern } from "@/lib/tire/camera";
@@ -21,9 +23,6 @@ export const metadata: Metadata = {
   title: "Seasonal storage",
   robots: { index: false, follow: false },
 };
-
-/** The shop line. A phone call is the booking channel that always works. */
-const SHOP_PHONE = "905-555-0101";
 
 /** Sort order: whatever needs the customer's attention first. */
 const STATUS_RANK: Record<string, number> = {
@@ -157,11 +156,11 @@ export default async function StoragePage() {
             with any install, or call the shop and drop them off.
           </p>
           <div>
-            <Button href={`tel:${SHOP_PHONE.replace(/[^0-9]/g, "")}`}>
+            <Button href={SHOP.phoneHref}>
               Call the shop
             </Button>
           </div>
-          <p className="font-mono text-mono-spec text-steel">{SHOP_PHONE}</p>
+          <p className="font-mono text-mono-spec text-steel">{SHOP.phone}</p>
         </Card>
       ) : (
         <>
@@ -332,7 +331,7 @@ function FeaturedContract({
             className="w-full"
           />
           <span className="font-mono text-mono-label uppercase text-steel">
-            {contract.season === "winter" ? "Winter set" : "Summer set"} · drag to turn
+            {contract.season === "winter" ? "Winter set" : "Summer set"}
           </span>
         </div>
 
@@ -342,9 +341,13 @@ function FeaturedContract({
               <span className="font-mono text-mono-label uppercase text-steel">
                 Rack location
               </span>
-              <span className="font-mono text-[40px] font-medium leading-[42px] tracking-[0.01em] text-chrome">
-                {contract.bay}
-              </span>
+              {/* The number that says where your tires are, printed like a ticket. */}
+              <Kinetic
+                mode="chars"
+                text={contract.bay}
+                delay={200}
+                className="font-mono text-[40px] font-medium leading-[42px] tracking-[0.01em] text-chrome"
+              />
               <span className="font-mono text-[12px] leading-[16px] text-steel">
                 {contract.reference}
               </span>
@@ -411,10 +414,10 @@ function FeaturedContract({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-s-4">
-              <Button href={`tel:${SHOP_PHONE.replace(/[^0-9]/g, "")}`}>
+              <Button href={SHOP.phoneHref}>
                 {readyToSwap ? "Call to book the swap" : "Call the shop"}
               </Button>
-              <span className="font-mono text-mono-spec text-steel">{SHOP_PHONE}</span>
+              <span className="font-mono text-mono-spec text-steel">{SHOP.phone}</span>
             </div>
           )}
 
@@ -517,7 +520,7 @@ function SeasonTimeline({ contract, now }: { contract: Contract; now: number }) 
       </div>
 
       <div className="relative h-[6px] w-full bg-edge">
-        <div className="h-full bg-steel" style={{ width: `${percent}%` }} />
+        <div className="bar-grow h-full bg-steel" style={{ width: `${percent}%` }} />
         {percent > 0 && percent < 100 && (
           <span
             aria-hidden="true"
@@ -569,7 +572,7 @@ function TreadPanel({ depths, compact = false }: { depths: number[]; compact?: b
               <span className="h-[6px] grow bg-edge">
                 <span
                   className={`block h-full ${critical ? "bg-torch" : "bg-steel"}`}
-                  style={{ width: `${percent}%` }}
+                  style={{ width: `${percent}%`, transformOrigin: "left" }}
                 />
               </span>
               <span className="w-[48px] shrink-0 text-right font-mono text-[13px] leading-[18px] text-chrome">

@@ -17,6 +17,8 @@ import "server-only";
  * - Redirects are not followed, so the key is never replayed to another host.
  */
 
+import { log } from "@/lib/platform/log";
+
 import { kaissaConnection } from "./config";
 import { kaissaAmount } from "./money";
 import type {
@@ -256,9 +258,10 @@ async function once(path: string, init: RequestInit, options: CallOptions): Prom
     });
   }
   if (body.deprecated_after != null) {
-    console.warn(
-      `[kaissa] API ${oneLine(version, 32)} is deprecated after ${oneLine(String(body.deprecated_after), 64)}`,
-    );
+    log.warn("kaissa.api_deprecated", {
+      apiVersion: oneLine(version, 32),
+      deprecatedAfter: oneLine(String(body.deprecated_after), 64),
+    });
   }
   if (options.validate && !options.validate(body)) {
     throw unusable("UNKNOWN", MESSAGE_UNREADABLE, requestId, {});
@@ -269,6 +272,18 @@ async function once(path: string, init: RequestInit, options: CallOptions): Prom
 function normaliseAttempts(attempts: number | undefined): number {
   if (typeof attempts !== "number" || !Number.isFinite(attempts)) return DEFAULT_ATTEMPTS;
   return Math.max(1, Math.floor(attempts));
+}
+
+/**
+ * The longest a call with this many attempts can take: every attempt timing
+ * out, with the longest wait between each. For a caller that must finish
+ * before a hard limit (the catalogue sync) to pick how many attempts it can
+ * afford.
+ */
+export function worstCaseCallMs(attempts: number): number {
+  const max = normaliseAttempts(attempts);
+  const waitCapMs = max > 2 ? JOB_WAIT_CAP_MS : SHOPPER_WAIT_CAP_MS;
+  return max * TIMEOUT_MS + (max - 1) * waitCapMs;
 }
 
 /** Short waits for requests a shopper is waiting on; jobs pass more attempts and get long waits. */
@@ -615,17 +630,24 @@ function redactSecrets(text: string): string {
   return out;
 }
 
-/** Code, status and requestId only. Never the key, a header or a request body. */
+/**
+ * Code, status and requestId only. Never the key, a header or a request body.
+ * Through the structured logger, so production lines are JSON with the same
+ * fields every time and a log search can filter on `code`.
+ */
 export function logKaissaFailure(err: unknown, context: string): void {
   const where = oneLine(String(context), 80) || "request";
   if (err instanceof KaissaError) {
-    console.error(
-      `[kaissa] ${where} failed: code=${err.code} status=${err.status} requestId=${err.requestId ?? "none"}`,
-    );
+    log.error("kaissa.request_failed", undefined, {
+      where,
+      code: err.code,
+      status: err.status,
+      requestId: err.requestId ?? "none",
+    });
     return;
   }
   const name = err instanceof Error ? oneLine(err.name, 40) : typeof err;
   // Redact before truncating, so a key cut in half by the limit is still removed.
   const message = err instanceof Error ? oneLine(redactSecrets(err.message), 200) : "";
-  console.error(`[kaissa] ${where} failed: ${name}${message ? `: ${message}` : ""}`);
+  log.error("kaissa.request_failed", undefined, { where, errorName: name, errorMessage: message || undefined });
 }

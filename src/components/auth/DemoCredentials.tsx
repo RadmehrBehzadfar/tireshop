@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Rule } from "@/components/ui";
 
 /**
@@ -7,14 +8,17 @@ import { Rule } from "@/components/ui";
  * without being handed a password over the shoulder. A quiet Panel, not a
  * banner: it states the seeded accounts, and clicking one fills the form.
  *
+ * RENDERED ONLY IN THE HOSTED DEMO (isDemo(), passed down by the login page
+ * as `showDemo`). A real shop never lists a login on its sign-in page.
+ *
  * CUSTOMER ACCOUNTS ONLY. The owner and staff logins used to be listed here
  * too, one click from a filled form and labelled "Full admin" — which is a
  * convenience on a laptop and a self-service admin console on a public URL.
- * They are seeded with DEMO_ADMIN_PASSWORD on a deployment (see the addUser
- * comment in scripts/seed.mjs); this panel is not where that password goes.
+ * They are seeded with DEMO_ADMIN_PASSWORD (privilegedPasswordFromEnvironment
+ * in src/db/seed/index.ts); this panel is not where that password goes.
  *
- * The account below comes from src/db/seed-data/README.md and keeps the
- * published demo password, which is the whole point of it.
+ * The account below is a seeded customer and keeps the published demo
+ * password, which is the whole point of it.
  */
 
 type DemoAccount = {
@@ -81,6 +85,15 @@ export function DemoCredentials({
           </li>
         ))}
       </ul>
+
+      <p className="mt-s-4 text-small text-steel">
+        This demo sends no real email. Sign-up links, password resets and order confirmations are in
+        the{" "}
+        <Link href="/demo/inbox" className="text-chrome underline underline-offset-4 hover:text-torch">
+          demo inbox
+        </Link>
+        .
+      </p>
     </section>
   );
 }

@@ -1,128 +1,198 @@
-/**
- * The better-sqlite3 connection and the drizzle instance over it.
- *
- * Server-only. `better-sqlite3` is in Next's default serverExternalPackages
- * list, so the native binding is required at runtime rather than bundled.
- *
- * The `server-only` package is not a dependency of this project, so the guard
- * below is a runtime check instead of a build-time one: importing this module
- * from a client component throws immediately rather than failing obscurely
- * inside the native binding.
- */
+import "server-only";
 
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { PGlite, types as pgliteTypes } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 
+import { firstRow } from "./rows";
 import * as schema from "./schema";
 
-if (typeof window !== "undefined") {
+/**
+ * The database connection.
+ *
+ * ── WHICH DATABASE, DECIDED ONCE ────────────────────────────────────────────
+ *   DATABASE_URL set         Postgres over postgres-js. Production is Supabase
+ *                            through its TRANSACTION pooler (port 6543); local
+ *                            development can point at the docker-compose one.
+ *   DEMO_MODE=1, no URL      PGlite in memory, loaded from a seeded snapshot
+ *                            (data/demo-snapshot.tar.gz). Every copy of the
+ *                            app gets its own private shop that resets when it
+ *                            restarts. For demos and zero-setup development.
+ *   neither                  Refuse, with a message that says what to set.
+ *
+ * There is deliberately no third option that "just works". The old build fell
+ * back to demo behaviour whenever configuration was missing, which on a live
+ * site meant recording orders as paid when nothing had been charged.
+ * ────────────────────────────────────────────────────────────────────────────
+ *
+ * ── LAZY, ON PURPOSE ────────────────────────────────────────────────────────
+ * Nothing connects when this module is imported. `next build` imports server
+ * modules to collect page data, and the build runs with every secret stripped
+ * from its environment (scripts/build.mjs), so a connection opened at import
+ * would fail every build. The first query opens it; a misconfiguration throws
+ * there, on a request, where it is visible.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+
+export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
+/** The handle inside `db.transaction(async (tx) => ...)`. Use it, never `db`, in there. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export type DatabaseMode = "postgres" | "demo";
+
+type Handle = { db: Db; mode: DatabaseMode; close: () => Promise<void> };
+
+/**
+ * Where the demo snapshot lives. Written by scripts/db-snapshot.mjs, and pinned
+ * into the server bundle by outputFileTracingIncludes in next.config.ts.
+ */
+function demoSnapshotPath(): string {
+  return path.join(/* turbopackIgnore: true */ process.cwd(), "data", "demo-snapshot.tar.gz");
+}
+
+/**
+ * Postgres returns bigint (int8) as a string, because it can exceed what a JS
+ * number holds exactly. Every bigint in this schema is a millisecond timestamp
+ * or a count, all far below 2^53, so reading them as numbers is exact — and
+ * leaving them as strings is how `count + count` becomes "53" in production
+ * while the tests, on a different driver, pass.
+ */
+const INT8_OID = 20;
+const parseInt8 = (value: string) => Number(value);
+
+function isLocalHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "db";
+  } catch {
+    return false;
+  }
+}
+
+export function createPostgresDb(url: string, options: { max?: number } = {}): Handle {
+  const client = postgres(url, {
+    /* Supabase's transaction pooler hands each statement to whichever backend
+       is free, so a statement prepared on one does not exist on the next.
+       Prepared statements must be off, or queries fail at random. */
+    prepare: false,
+    /* One connection per serverless instance. Supabase counts connections,
+       and many warm instances each holding a pool is how a small project hits
+       "too many clients" on a busy Saturday in October. */
+    max: options.max ?? Number(process.env.DATABASE_POOL_MAX ?? 1),
+    idle_timeout: 20,
+    connect_timeout: 10,
+    ssl: isLocalHost(url) ? false : "require",
+    types: {
+      bigint: { to: INT8_OID, from: [INT8_OID], serialize: (value: number) => String(value), parse: parseInt8 },
+    },
+    // Postgres NOTICEs (e.g. "relation already exists, skipping") are not errors.
+    onnotice: () => {},
+  });
+
+  return {
+    db: drizzlePostgres(client, { schema }) as unknown as Db,
+    mode: "postgres",
+    close: () => client.end({ timeout: 5 }),
+  };
+}
+
+/**
+ * An in-memory Postgres. With a snapshot, it starts as a fully seeded shop;
+ * without one, empty (the test harness applies migrations itself).
+ */
+export function createPgliteDb(options: { snapshot?: Blob } = {}): Handle {
+  const client = new PGlite({
+    ...(options.snapshot ? { loadDataDir: options.snapshot } : {}),
+    parsers: { [pgliteTypes.INT8]: parseInt8 },
+  });
+  return {
+    db: drizzlePglite(client, { schema }) as unknown as Db,
+    mode: "demo",
+    close: () => client.close(),
+  };
+}
+
+function openFromEnvironment(): Handle {
+  const url = (process.env.DATABASE_URL ?? "").trim();
+  if (url) return createPostgresDb(url);
+
+  if (process.env.DEMO_MODE === "1") {
+    const file = demoSnapshotPath();
+    if (!existsSync(file)) {
+      throw new Error(
+        "DEMO_MODE is on but there is no demo database at data/demo-snapshot.tar.gz. " +
+          "Build it with `npm run db:snapshot`.",
+      );
+    }
+    return createPgliteDb({ snapshot: new Blob([readFileSync(file)]) });
+  }
+
   throw new Error(
-    "@/db/client is server-only. Fetch data in a server component or route handler and pass it down.",
+    "No database is configured. Set DATABASE_URL to a Postgres connection string " +
+      "(Supabase's transaction pooler in production), or set DEMO_MODE=1 for a " +
+      "self-contained demo shop that resets on restart. See .env.example.",
   );
 }
 
-/**
- * True inside a Vercel build and inside a deployed function. Vercel sets it;
- * nothing else does.
- */
-const ON_VERCEL = Boolean(process.env.VERCEL);
+/* One handle per process, in EVERY environment. Next's dev server re-evaluates
+   modules on each edit, and a serverless instance serves many requests; both
+   must reuse the connection rather than open another each time. */
+const globalForDb = globalThis as unknown as { __tireshopDb?: Handle };
+
+function handle(): Handle {
+  if (!globalForDb.__tireshopDb) globalForDb.__tireshopDb = openFromEnvironment();
+  return globalForDb.__tireshopDb;
+}
 
 /**
- * The seeded database as it ships inside the deployment.
- *
- * This path is written out as a literal on purpose: `@vercel/nft` traces it
- * statically at build time, and that trace is how the file gets into the
- * function bundle at all. Assembling it from a variable would make it
- * invisible to the tracer. `next.config.ts` pins it a second time with
- * `outputFileTracingIncludes`, because the tracer is not given the build
- * environment and so cannot know which branch below is taken.
+ * The database. A proxy so that importing it costs nothing and opens nothing;
+ * the real connection is made by the first call on it.
  */
-const BUNDLED_DATABASE = path.resolve(process.cwd(), path.join("data", "fahrenheit.db"));
+export const db: Db = new Proxy({} as Db, {
+  get(_target, property) {
+    const real = handle().db as unknown as Record<PropertyKey, unknown>;
+    const value = Reflect.get(real, property, real);
+    return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(real) : value;
+  },
+});
 
-/**
- * Where the running server actually opens the database.
- *
- * A Vercel function gets a read-only filesystem with exactly one exception,
- * /tmp, so on a deployment the bundled file is copied there and opened from
- * there instead. That copy belongs to one instance and lives only as long as
- * that instance: right for a demo, wrong for a shop taking orders. Moving the
- * data to Supabase is what retires this whole branch.
- *
- * Off Vercel nothing changes: same file scripts/db-reset.mjs writes to, and
- * `DATABASE_PATH` still overrides it. It may be relative — .env.example ships
- * it as `data/fahrenheit.db` — so it is resolved against the working directory
- * rather than handed to the driver raw.
- */
-export const DATABASE_PATH = ON_VERCEL
-  ? "/tmp/fahrenheit.db"
-  : path.resolve(process.cwd(), process.env.DATABASE_PATH ?? path.join("data", "fahrenheit.db"));
+/** Which kind of database this process is using. Opens the connection if needed. */
+export function databaseMode(): DatabaseMode {
+  return handle().mode;
+}
 
-function openDatabase(): Database.Database {
-  const directory = path.dirname(DATABASE_PATH);
-  if (!existsSync(directory)) mkdirSync(directory, { recursive: true });
-
-  if (ON_VERCEL && !existsSync(DATABASE_PATH)) {
-    /* Cold start: lay the bundled database down in /tmp before opening it.
-       The sidecars come too. A clean close folds the WAL back into the .db,
-       so usually there is nothing to copy — but when one does exist it holds
-       writes the .db file does not, and taking the .db alone would lose them
-       silently. */
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const from = BUNDLED_DATABASE + suffix;
-      if (existsSync(from)) copyFileSync(from, DATABASE_PATH + suffix);
-    }
-
-    /* better-sqlite3 creates a missing file rather than refusing, and no
-       storefront page checks whether the tables exist — so a copy that
-       silently missed would leave an empty database behind, every route
-       failing on `no such table: products` for the life of the instance and
-       nothing saying why. Fail here instead, where the message can. */
-    if (!existsSync(DATABASE_PATH)) {
-      throw new Error(
-        `No database at ${DATABASE_PATH}, and none bundled at ${BUNDLED_DATABASE}. ` +
-          "The seeded file was not traced into this function: check that the build ran " +
-          "`npm run db:reset` and that outputFileTracingIncludes still covers data/fahrenheit.db*.",
-      );
-    }
+/** True once the schema has been migrated. Route handlers can fail loudly without it. */
+export async function isDatabaseReady(): Promise<boolean> {
+  try {
+    const row = firstRow<{ ready: boolean }>(
+      await db.execute(sql`select to_regclass('public.products') is not null as ready`),
+    );
+    return row?.ready === true;
+  } catch {
+    return false;
   }
-
-  const connection = new Database(DATABASE_PATH);
-
-  // WAL keeps the dev server's reads from blocking behind a seed or an admin
-  // write. NORMAL synchronous is the right trade for a single-machine demo.
-  connection.pragma("journal_mode = WAL");
-  connection.pragma("synchronous = NORMAL");
-  connection.pragma("foreign_keys = ON");
-  // A slow query beats SQLITE_BUSY when two route handlers write at once.
-  connection.pragma("busy_timeout = 5000");
-
-  return connection;
 }
 
-// Next's dev server re-evaluates modules on every HMR pass. Without a global
-// singleton each pass would open another handle to the same file and the
-// process would run out of them within a few edits.
-const globalForDb = globalThis as unknown as {
-  __fahrenheitSqlite?: Database.Database;
-};
-
-export const sqlite: Database.Database = globalForDb.__fahrenheitSqlite ?? openDatabase();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.__fahrenheitSqlite = sqlite;
+/**
+ * Point the app's `db` at a specific database. For the test suite (a fresh
+ * PGlite per test file) and for scripts that build a database and then run
+ * app code against it (the demo snapshot). Never called by the app itself.
+ */
+export function useDatabase(next: Handle): void {
+  globalForDb.__tireshopDb = next;
 }
 
-export const db = drizzle(sqlite, { schema });
+export type DatabaseHandle = Handle;
 
-export type Db = typeof db;
-
-/** True once scripts/db-reset.mjs has run. Route handlers can fail loudly. */
-export function isDatabaseReady(): boolean {
-  const row = sqlite
-    .prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'products'")
-    .get() as { n: number };
-  return row.n > 0;
+/** For scripts and tests. The app never closes its connection. */
+export async function closeDatabase(): Promise<void> {
+  const current = globalForDb.__tireshopDb;
+  globalForDb.__tireshopDb = undefined;
+  if (current) await current.close();
 }

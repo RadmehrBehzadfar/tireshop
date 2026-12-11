@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AdminShell } from "@/components/admin/Shell";
-import { requireRole } from "@/lib/auth/session";
+import { requireRole, twoFactorWaivedForCurrentUser } from "@/lib/auth/session";
+import { checkBoot } from "@/lib/platform/boot";
+import { isDemo, paymentMode, salesMode } from "@/lib/platform/settings";
 
 export const metadata: Metadata = {
   title: "Ops console",
@@ -24,9 +26,27 @@ export const dynamic = "force-dynamic";
  * A layout guard alone is not access control: layouts do not re-run for every
  * navigation, and a server action is reachable without rendering a layout at
  * all.
+ *
+ * It also reads what the shell says about the deployment: the sales and
+ * payment modes for everyone, the boot check's problem count for the owner
+ * (checkBoot() reads the environment only, never the database or a secret's
+ * value), the DEMO mark and the demo's two-factor waiver.
  */
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await requireRole("owner", "staff");
 
-  return <AdminShell user={user}>{children}</AdminShell>;
+  return (
+    <AdminShell
+      user={user}
+      demo={isDemo()}
+      twoFactorWaived={await twoFactorWaivedForCurrentUser()}
+      mode={{
+        sales: salesMode(),
+        payment: paymentMode(),
+        problems: user.role === "owner" ? checkBoot().problems.length : null,
+      }}
+    >
+      {children}
+    </AdminShell>
+  );
 }

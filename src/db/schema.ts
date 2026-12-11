@@ -1,228 +1,143 @@
 /**
- * Fahrenheit Tire — SQLite schema (drizzle-orm/sqlite-core).
+ * The storefront's Postgres schema (drizzle-orm/pg-core).
  *
- * ┌──────────────────────────────────────────────────────────────────────────┐
- * │ MIRROR WARNING                                                           │
- * │ The raw DDL in scripts/db-reset.mjs mirrors this file column for column. │
- * │ That script must run on plain Node with no TypeScript build step, so the │
- * │ DDL cannot be generated from here. If you change anything in this file,  │
- * │ change scripts/db-reset.mjs in the same commit. src/db/README.md holds   │
- * │ the table-by-table contract.                                             │
- * └──────────────────────────────────────────────────────────────────────────┘
+ * ── HOW THIS FILE REACHES A DATABASE ────────────────────────────────────────
+ * This file is the single source of truth. `npm run db:generate` diffs it
+ * against drizzle/ and writes a numbered SQL migration; `npm run db:migrate`
+ * applies the migrations in order. There is no hand-written DDL anywhere any
+ * more — the old SQLite build kept a second copy in scripts/db-reset.mjs that
+ * had to be edited in lockstep, and "change both files" is a rule that fails
+ * exactly once, in production.
+ *
+ * Production is Supabase. Local development and the test suite run the SAME
+ * migrations against PGlite (Postgres compiled to WebAssembly), so a query that
+ * works in a test works against Supabase — there is no second dialect.
+ * ────────────────────────────────────────────────────────────────────────────
  *
  * Conventions, applied without exception:
  *   - Money is an INTEGER of cents, CAD, always named `...Cents`.
- *   - Timestamps are INTEGER unix milliseconds. Every table has createdAt and
- *     updatedAt.
- *   - Booleans are INTEGER 0/1 with `{ mode: "boolean" }`.
- *   - JSON-ish lists are TEXT holding a JSON array; helpers below parse them.
- *   - Externally syncable rows (products, users, orders, inventoryMovements)
- *     carry externalRef / syncedAt / syncState for the future POS adapter.
+ *   - Timestamps are BIGINT unix milliseconds, read as JS numbers. Postgres
+ *     `integer` is 32-bit and overflows on the first millisecond timestamp,
+ *     which is why no `*_at` column is ever `integer`.
+ *   - Booleans are real booleans.
+ *   - JSON-ish lists are TEXT holding a JSON array, parsed in JS. Nothing
+ *     queries inside them, and kaissa_orders.request_body must stay the exact
+ *     bytes that went on the wire.
+ *   - Enumerated text columns carry a CHECK constraint generated from the
+ *     lists in ./enums.ts, so the database and TypeScript refuse the same values.
+ *   - Row-level security is ENABLED on every table with NO policies. The app
+ *     connects as the table owner, which RLS does not restrict; Supabase's
+ *     public API roles (anon, authenticated) therefore see nothing at all, even
+ *     if the Data API is left switched on by mistake.
+ *   - Financial records are ON DELETE RESTRICT. A business must keep them for
+ *     six years; a cascade that quietly deletes an order's lines is not an
+ *     accident the database should permit.
  */
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  bigint,
+  boolean,
+  check,
   index,
   integer,
-  sqliteTable,
+  pgSequence,
+  pgTable,
   text,
   uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+} from "drizzle-orm/pg-core";
+
+import {
+  ACCOUNT_TYPES,
+  APPOINTMENT_STATUSES,
+  APPOINTMENT_TYPES,
+  AUTH_TOKEN_PURPOSES,
+  CART_STATUSES,
+  CONSENT_ACTIONS,
+  CONSENT_KINDS,
+  CONSENT_SOURCES,
+  EMAIL_CATEGORIES,
+  EMAIL_STATUSES,
+  FULFILMENT_MODES,
+  INVENTORY_REASONS,
+  JOB_RUN_STATUSES,
+  KAISSA_ORDER_STATES,
+  KAISSA_SYNC_STATUSES,
+  ORDER_STATUSES,
+  PAYMENT_STATES,
+  PAYMENT_STATUSES,
+  PRODUCT_KINDS,
+  PROMOTION_AUDIENCES,
+  PROMOTION_STATUSES,
+  PROMOTION_TYPES,
+  REFUND_METHODS,
+  STORAGE_OCCUPYING_STATUSES,
+  STORAGE_STATUSES,
+  USER_ROLES,
+} from "./enums";
+
+/* Every enum list and helper used to be exported from here. They now live in
+   ./enums, which has no imports and is safe in a client component; re-export
+   them so every existing `import { ORDER_STATUSES } from "@/db"` still works. */
+export * from "./enums";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Shared column builders
    ──────────────────────────────────────────────────────────────────────────*/
 
-const now = sql`(unixepoch() * 1000)`;
+/** Now, in unix milliseconds, as a bigint. The default for every `*_at` stamp. */
+const now = sql`((extract(epoch from now()) * 1000)::bigint)`;
+
+/** A millisecond timestamp column. Always bigint, always read as a JS number. */
+const ms = (name: string) => bigint(name, { mode: "number" });
 
 /** createdAt / updatedAt, unix ms. Spread into every table. */
 const timestamps = {
-  createdAt: integer("created_at").notNull().default(now),
-  updatedAt: integer("updated_at").notNull().default(now),
+  createdAt: ms("created_at").notNull().default(now),
+  updatedAt: ms("updated_at").notNull().default(now),
 };
 
 /**
  * POS integration columns. `externalRef` is the point-of-sale system's own id
  * for this row; null means the row has never been seen by the POS.
- * See src/db/README.md for which side owns which field.
  */
 const posColumns = {
   externalRef: text("external_ref"),
-  syncedAt: integer("synced_at"),
+  syncedAt: ms("synced_at"),
   syncState: text("sync_state").notNull().default("local"),
 };
 
-/* ────────────────────────────────────────────────────────────────────────────
-   Enumerations. SQLite has no enum type; these are the allowed TEXT values and
-   the TypeScript unions that guard them at the application edge.
-   ──────────────────────────────────────────────────────────────────────────*/
-
-export const SYNC_STATES = ["local", "pending", "synced", "conflict", "error"] as const;
-export type SyncState = (typeof SYNC_STATES)[number];
-
-export const PRODUCT_KINDS = ["tire", "service"] as const;
-export type ProductKind = (typeof PRODUCT_KINDS)[number];
-
-export const TIRE_CATEGORIES = [
-  "winter",
-  "all-season",
-  "all-weather",
-  "performance",
-  "all-terrain",
-  "highway-lt",
-] as const;
-export type TireCategory = (typeof TIRE_CATEGORIES)[number];
-
-export const SERVICE_KINDS = ["storage", "install", "labour"] as const;
-export type ServiceKind = (typeof SERVICE_KINDS)[number];
-
-/** Drives which three.js tread programme the viewer renders. */
-export const TREAD_PATTERNS = ["winter", "touring", "allterrain"] as const;
-export type TreadPattern = (typeof TREAD_PATTERNS)[number];
-
-export const USER_ROLES = ["customer", "staff", "owner"] as const;
-export type UserRole = (typeof USER_ROLES)[number];
-
-/** Trade accounts are the B2B promotion audience. */
-export const ACCOUNT_TYPES = ["retail", "trade"] as const;
-export type AccountType = (typeof ACCOUNT_TYPES)[number];
-
-export const CART_STATUSES = ["active", "converted", "abandoned"] as const;
-export type CartStatus = (typeof CART_STATUSES)[number];
-
-export const ORDER_STATUSES = [
-  "pending",
-  "paid",
-  "scheduled",
-  "in_service",
-  "fulfilled",
-  "cancelled",
-  "refunded",
-] as const;
-export type OrderStatus = (typeof ORDER_STATUSES)[number];
-
-export const FULFILMENT_MODES = ["install", "pickup", "ship", "storage"] as const;
-export type FulfilmentMode = (typeof FULFILMENT_MODES)[number];
-
-export const STORAGE_STATUSES = [
-  "awaiting_dropoff",
-  "active",
-  "ready_for_swap",
-  "completed",
-  "expired",
-  "cancelled",
-] as const;
-export type StorageStatus = (typeof STORAGE_STATUSES)[number];
-
-export const APPOINTMENT_TYPES = [
-  "install",
-  "changeover",
-  "storage_dropoff",
-  "storage_pickup",
-  "repair",
-  "inspection",
-] as const;
-export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
-
-export const APPOINTMENT_STATUSES = [
-  "booked",
-  "confirmed",
-  "in_service",
-  "completed",
-  "no_show",
-  "cancelled",
-] as const;
-export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
-
 /**
- * The promotion discriminator. Every popular retail discount mechanic the
- * client asked for is one of these six, and each one is expressed as a
- * promotions row plus typed promotionRules rows. See src/db/README.md.
+ * `column IN ('a', 'b', ...)` for a CHECK constraint, from one of the enum
+ * lists. The values are this file's own constants, never input, so inlining
+ * them as literals is safe — and it has to be literal SQL, because a CHECK
+ * constraint cannot hold a bound parameter.
  */
-export const PROMOTION_TYPES = [
-  /** N% off a product / brand / category / the whole order. */
-  "percent_off",
-  /** A flat $X off a product / brand / category / the whole order. */
-  "amount_off",
-  /** Buy X get Y: second tire half price, buy 3 get the 4th free. */
-  "bogo",
-  /** Quantity tiers: buy 4 tires save $80. The tire industry's core promo. */
-  "quantity_tier",
-  /** Fixed price for a set of things: 4 tires + install for $899. */
-  "bundle",
-  /** Spend over $X, unlock a reward: free install, a free storage month. */
-  "threshold_reward",
-] as const;
-export type PromotionType = (typeof PROMOTION_TYPES)[number];
-
-export const PROMOTION_STATUSES = ["active", "paused", "archived"] as const;
-export type PromotionStatus = (typeof PROMOTION_STATUSES)[number];
-
-/** Who a promotion is allowed to apply to. */
-export const PROMOTION_AUDIENCES = ["all", "first_order", "returning", "trade"] as const;
-export type PromotionAudience = (typeof PROMOTION_AUDIENCES)[number];
-
-/** promotionRules discriminator: what part of the promotion this row describes. */
-export const RULE_TYPES = ["target", "condition", "benefit"] as const;
-export type RuleType = (typeof RULE_TYPES)[number];
-
-export const RULE_SCOPES = ["order", "category", "brand", "product", "kind"] as const;
-export type RuleScope = (typeof RULE_SCOPES)[number];
-
-export const BENEFIT_KINDS = [
-  "percent",
-  "amount",
-  "fixed_price",
-  "free",
-  "free_service",
-] as const;
-export type BenefitKind = (typeof BENEFIT_KINDS)[number];
-
-/** Which matching lines a benefit lands on. */
-export const BENEFIT_APPLY_TO = ["each", "cheapest", "most_expensive", "order"] as const;
-export type BenefitApplyTo = (typeof BENEFIT_APPLY_TO)[number];
-
-export const INVENTORY_REASONS = [
-  "receive",
-  "sale",
-  "return",
-  "adjustment",
-  "damage",
-  "transfer",
-  "count",
-  "reserve",
-  "release",
-] as const;
-export type InventoryReason = (typeof INVENTORY_REASONS)[number];
-
-export const POS_ENTITIES = ["product", "customer", "order", "inventory_movement"] as const;
-export type PosEntity = (typeof POS_ENTITIES)[number];
-
-export const POS_OPERATIONS = ["create", "update", "delete"] as const;
-export type PosOperation = (typeof POS_OPERATIONS)[number];
-
-export const POS_OUTBOX_STATUSES = ["pending", "claimed", "sent", "failed", "dead"] as const;
-export type PosOutboxStatus = (typeof POS_OUTBOX_STATUSES)[number];
+function oneOf(column: AnyPgColumn, values: readonly string[]): SQL {
+  const list = values.map((value) => `'${value.replaceAll("'", "''")}'`).join(", ");
+  return sql`${column} in (${sql.raw(list)})`;
+}
 
 /* ────────────────────────────────────────────────────────────────────────────
    Catalogue
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const brands = sqliteTable(
+export const brands = pgTable(
   "brands",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** Stable slug from brands.json ("torch"). The catalogue's natural key. */
     slug: text("slug").notNull(),
     name: text("name").notNull(),
-    /** Fahrenheit's own house brand, merchandised differently. */
-    house: integer("house", { mode: "boolean" }).notNull().default(false),
+    /** The shop's own house brand, merchandised differently. */
+    house: boolean("house").notNull().default(false),
     blurb: text("blurb"),
     sortOrder: integer("sort_order").notNull().default(0),
     ...timestamps,
   },
   (table) => [uniqueIndex("brands_slug_unique").on(table.slug)],
-);
+).enableRLS();
 
 /**
  * Tires AND services live in one table, discriminated by `kind`, so a cart
@@ -230,10 +145,10 @@ export const brands = sqliteTable(
  * no matter what is being sold. Tire spec columns are null for services;
  * `unit` and the service columns are null for tires.
  */
-export const products = sqliteTable(
+export const products = pgTable(
   "products",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     sku: text("sku").notNull(),
     slug: text("slug").notNull(),
     kind: text("kind").notNull(), // ProductKind
@@ -268,9 +183,9 @@ export const products = sqliteTable(
     utqgTraction: text("utqg_traction"),
     utqgTemperature: text("utqg_temperature"),
     /** 3PMSF severe snow service rating. */
-    severeSnow: integer("severe_snow", { mode: "boolean" }).notNull().default(false),
-    mudSnow: integer("mud_snow", { mode: "boolean" }).notNull().default(false),
-    runFlat: integer("run_flat", { mode: "boolean" }).notNull().default(false),
+    severeSnow: boolean("severe_snow").notNull().default(false),
+    mudSnow: boolean("mud_snow").notNull().default(false),
+    runFlat: boolean("run_flat").notNull().default(false),
     warrantyKm: integer("warranty_km"),
     /** JSON array: ["passenger", "suv", "truck"]. */
     vehicleTypes: text("vehicle_types"),
@@ -281,8 +196,8 @@ export const products = sqliteTable(
      * ledger. Rebuilt by the seed and maintained alongside every movement.
      */
     stock: integer("stock").notNull().default(0),
-    active: integer("active", { mode: "boolean" }).notNull().default(true),
-    featured: integer("featured", { mode: "boolean" }).notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    featured: boolean("featured").notNull().default(false),
 
     ...posColumns,
     ...timestamps,
@@ -296,17 +211,20 @@ export const products = sqliteTable(
     index("products_size_idx").on(table.width, table.aspect, table.rim),
     index("products_size_code_idx").on(table.sizeCode),
     index("products_external_ref_idx").on(table.externalRef),
+    check("products_kind_check", oneOf(table.kind, PRODUCT_KINDS)),
+    check("products_stock_nonnegative", sql`${table.stock} >= 0`),
+    check("products_price_nonnegative", sql`${table.priceCents} >= 0`),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Fitment — year/make/model/trim to tire size
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const fitmentVehicles = sqliteTable(
+export const fitmentVehicles = pgTable(
   "fitment_vehicles",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     year: integer("year").notNull(),
     make: text("make").notNull(),
     model: text("model").notNull(),
@@ -318,12 +236,12 @@ export const fitmentVehicles = sqliteTable(
     index("fitment_vehicles_make_idx").on(table.make),
     index("fitment_vehicles_year_idx").on(table.year),
   ],
-);
+).enableRLS();
 
-export const fitmentSizes = sqliteTable(
+export const fitmentSizes = pgTable(
   "fitment_sizes",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     vehicleId: integer("vehicle_id")
       .notNull()
       .references(() => fitmentVehicles.id, { onDelete: "cascade" }),
@@ -334,14 +252,14 @@ export const fitmentSizes = sqliteTable(
     position: text("position").notNull().default("all"),
     sizeCode: text("size_code").notNull(),
     /** OE size vs an approved alternate. */
-    oem: integer("oem", { mode: "boolean" }).notNull().default(true),
+    oem: boolean("oem").notNull().default(true),
     ...timestamps,
   },
   (table) => [
     index("fitment_sizes_vehicle_idx").on(table.vehicleId),
     index("fitment_sizes_size_code_idx").on(table.sizeCode),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Identity
@@ -352,10 +270,10 @@ export const fitmentSizes = sqliteTable(
  * stored hex, salt in its own column. scripts/seed.mjs and src/lib/auth must
  * agree on these parameters exactly.
  */
-export const users = sqliteTable(
+export const users = pgTable(
   "users",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     email: text("email").notNull(),
     name: text("name").notNull(),
     passwordHash: text("password_hash").notNull(),
@@ -366,42 +284,74 @@ export const users = sqliteTable(
     city: text("city"),
     /** Staff-visible note on the account. */
     notes: text("notes"),
-    marketingOptIn: integer("marketing_opt_in", { mode: "boolean" }).notNull().default(false),
-    lastLoginAt: integer("last_login_at"),
+    marketingOptIn: boolean("marketing_opt_in").notNull().default(false),
+    lastLoginAt: bigint("last_login_at", { mode: "number" }),
+    /**
+     * When the customer asked to be erased. The row survives because the
+     * orders hanging off it are financial records the shop must keep, so the
+     * personal fields are overwritten with tombstones instead and this marks
+     * when. A row with this set can never sign in again.
+     */
+    deletedAt: bigint("deleted_at", { mode: "number" }),
+    /** When the customer proved they read mail at `email`. Null until then. */
+    emailVerifiedAt: ms("email_verified_at"),
+    /**
+     * TOTP second factor, required for owner and staff. The secret is stored
+     * ENCRYPTED with APP_ENCRYPTION_KEY: with sessions and reset links hashed,
+     * a database read would otherwise be the one thing that still defeated 2FA.
+     */
+    totpSecretEnc: text("totp_secret_enc"),
+    totpEnabledAt: ms("totp_enabled_at"),
+    /** JSON array of SHA-256 hashes of unused one-time recovery codes. */
+    totpRecoveryHashes: text("totp_recovery_hashes"),
     ...posColumns,
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("users_email_unique").on(table.email),
+    /* On lower(email), because every lookup is on lower(email) and a unique
+       index on the raw column let "A@x.ca" and "a@x.ca" become two accounts. */
+    uniqueIndex("users_email_lower_unique").on(sql`lower(${table.email})`),
     index("users_role_idx").on(table.role),
     index("users_external_ref_idx").on(table.externalRef),
+    check("users_role_check", oneOf(table.role, USER_ROLES)),
+    check("users_account_type_check", oneOf(table.accountType, ACCOUNT_TYPES)),
   ],
-);
+).enableRLS();
 
-export const sessions = sqliteTable(
+export const sessions = pgTable(
   "sessions",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    token: text("token").notNull(),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    /**
+     * SHA-256 of the cookie value. The cookie holds the token; the database
+     * never does, so read access to a backup is not a pile of live 30-day
+     * logins — including the owner's.
+     */
+    tokenHash: text("token_hash").notNull(),
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    expiresAt: integer("expires_at").notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+    /**
+     * True between a correct password and a correct second factor. A session
+     * in this state authorises exactly one thing: the verification step.
+     */
+    mfaPending: boolean("mfa_pending").notNull().default(false),
     userAgent: text("user_agent"),
     ip: text("ip"),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("sessions_token_unique").on(table.token),
+    uniqueIndex("sessions_token_hash_unique").on(table.tokenHash),
     index("sessions_user_idx").on(table.userId),
     index("sessions_expires_idx").on(table.expiresAt),
   ],
-);
+).enableRLS();
 
-export const addresses = sqliteTable(
+export const addresses = pgTable(
   "addresses",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -413,17 +363,17 @@ export const addresses = sqliteTable(
     postalCode: text("postal_code").notNull(),
     country: text("country").notNull().default("CA"),
     phone: text("phone"),
-    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    isDefault: boolean("is_default").notNull().default(false),
     ...timestamps,
   },
   (table) => [index("addresses_user_idx").on(table.userId)],
-);
+).enableRLS();
 
 /** A customer's saved vehicle. Storage contracts and appointments hang off these. */
-export const vehicles = sqliteTable(
+export const vehicles = pgTable(
   "vehicles",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -436,23 +386,23 @@ export const vehicles = sqliteTable(
     nickname: text("nickname"),
     /** Denormalised current fitment so the shop does not re-look-it-up. */
     sizeCode: text("size_code"),
-    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    isDefault: boolean("is_default").notNull().default(false),
     ...timestamps,
   },
   (table) => [
     index("vehicles_user_idx").on(table.userId),
     index("vehicles_plate_idx").on(table.plate),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Cart
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const carts = sqliteTable(
+export const carts = pgTable(
   "carts",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** Cookie token, so an anonymous cart survives until sign-in. */
     token: text("token").notNull(),
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
@@ -464,19 +414,27 @@ export const carts = sqliteTable(
     /** Chosen fulfilment, which decides whether installation is priced in. */
     fulfilment: text("fulfilment").notNull().default("install"), // FulfilmentMode
     convertedOrderId: integer("converted_order_id"),
+    /**
+     * When checkout took the `checking_out` lock. A lock older than the
+     * checkout budget belongs to a request that died, and may be released —
+     * without this, a killed checkout stranded the customer's cart forever.
+     */
+    checkoutClaimedAt: ms("checkout_claimed_at"),
     ...timestamps,
   },
   (table) => [
     uniqueIndex("carts_token_unique").on(table.token),
     index("carts_user_idx").on(table.userId),
     index("carts_status_idx").on(table.status),
+    check("carts_status_check", oneOf(table.status, CART_STATUSES)),
+    check("carts_fulfilment_check", oneOf(table.fulfilment, FULFILMENT_MODES)),
   ],
-);
+).enableRLS();
 
-export const cartLines = sqliteTable(
+export const cartLines = pgTable(
   "cart_lines",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     cartId: integer("cart_id")
       .notNull()
       .references(() => carts.id, { onDelete: "cascade" }),
@@ -497,17 +455,18 @@ export const cartLines = sqliteTable(
   (table) => [
     index("cart_lines_cart_idx").on(table.cartId),
     uniqueIndex("cart_lines_cart_sku_unique").on(table.cartId, table.sku),
+    check("cart_lines_qty_positive", sql`${table.qty} > 0`),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Orders
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const orders = sqliteTable(
+export const orders = pgTable(
   "orders",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** Human reference printed on the invoice: "FT-2026-0142". */
     reference: text("reference").notNull(),
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
@@ -530,15 +489,39 @@ export const orders = sqliteTable(
     totalCents: integer("total_cents").notNull().default(0),
     currency: text("currency").notNull().default("CAD"),
 
-    /** Demo payments: card brand + last four only, never a PAN. */
+    /** PaymentMethod. Card brand and last four only, never a PAN. */
     paymentMethod: text("payment_method"),
     paymentLast4: text("payment_last4"),
+    /**
+     * Where the money stands, separately from where the work stands. See
+     * PAYMENT_STATUSES: a reservation paid at the counter is `unpaid` until
+     * staff take the money, whatever `status` says about the fitting.
+     */
+    paymentStatus: text("payment_status").notNull().default("unpaid"),
+    /** Running total of refunds recorded against this order. */
+    refundedCents: integer("refunded_cents").notNull().default(0),
 
+    /** What the CUSTOMER wrote at checkout. Staff never overwrite it. */
     notes: text("notes"),
-    placedAt: integer("placed_at").notNull(),
-    paidAt: integer("paid_at"),
-    fulfilledAt: integer("fulfilled_at"),
-    cancelledAt: integer("cancelled_at"),
+    /** The shop's own note. Never shown to the customer. */
+    staffNote: text("staff_note"),
+
+    /** Which version of the terms of sale the customer accepted, and when. */
+    termsVersion: text("terms_version"),
+    termsAcceptedAt: ms("terms_accepted_at"),
+    /**
+     * SHA-256 of the long random token in a guest's confirmation link. The
+     * reference alone (a few characters) is not a secret and must not be
+     * enough to read somebody's order.
+     */
+    accessTokenHash: text("access_token_hash"),
+    /** Set when an account closure de-identified this order's contact fields. */
+    personalDataErasedAt: ms("personal_data_erased_at"),
+
+    placedAt: bigint("placed_at", { mode: "number" }).notNull(),
+    paidAt: bigint("paid_at", { mode: "number" }),
+    fulfilledAt: bigint("fulfilled_at", { mode: "number" }),
+    cancelledAt: bigint("cancelled_at", { mode: "number" }),
 
     ...posColumns,
     ...timestamps,
@@ -549,16 +532,21 @@ export const orders = sqliteTable(
     index("orders_status_idx").on(table.status),
     index("orders_placed_at_idx").on(table.placedAt),
     index("orders_external_ref_idx").on(table.externalRef),
+    index("orders_payment_status_idx").on(table.paymentStatus),
+    check("orders_status_check", oneOf(table.status, ORDER_STATUSES)),
+    check("orders_payment_status_check", oneOf(table.paymentStatus, PAYMENT_STATUSES)),
+    check("orders_fulfilment_check", oneOf(table.fulfilment, FULFILMENT_MODES)),
+    check("orders_refund_bounds", sql`${table.refundedCents} >= 0 and ${table.refundedCents} <= ${table.totalCents}`),
   ],
-);
+).enableRLS();
 
-export const orderLines = sqliteTable(
+export const orderLines = pgTable(
   "order_lines",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     orderId: integer("order_id")
       .notNull()
-      .references(() => orders.id, { onDelete: "cascade" }),
+      .references(() => orders.id, { onDelete: "restrict" }),
     /** Nullable: the catalogue can retire a product, the order still reads. */
     productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
     /** Everything needed to render a historic line without touching products. */
@@ -585,16 +573,16 @@ export const orderLines = sqliteTable(
     index("order_lines_product_idx").on(table.productId),
     index("order_lines_sku_idx").on(table.sku),
   ],
-);
+).enableRLS();
 
 /** One row per discount that actually landed on an order. Mirrors AppliedDiscount. */
-export const orderDiscounts = sqliteTable(
+export const orderDiscounts = pgTable(
   "order_discounts",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     orderId: integer("order_id")
       .notNull()
-      .references(() => orders.id, { onDelete: "cascade" }),
+      .references(() => orders.id, { onDelete: "restrict" }),
     promotionId: integer("promotion_id").references(() => promotions.id, { onDelete: "set null" }),
     /** The code the shopper typed, or null for an automatic promotion. */
     code: text("code"),
@@ -610,21 +598,23 @@ export const orderDiscounts = sqliteTable(
     index("order_discounts_order_idx").on(table.orderId),
     index("order_discounts_promotion_idx").on(table.promotionId),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Seasonal storage — the recurring-revenue product
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const storageContracts = sqliteTable(
+export const storageContracts = pgTable(
   "storage_contracts",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** "STG-2026-0031". Printed on the bay tag. */
     reference: text("reference").notNull(),
+    /* Restrict, not cascade: deleting a user must never silently delete the
+       only record of whose tires are on which rack. */
     userId: integer("user_id")
       .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "restrict" }),
     vehicleId: integer("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),
     orderId: integer("order_id").references(() => orders.id, { onDelete: "set null" }),
 
@@ -639,13 +629,13 @@ export const storageContracts = sqliteTable(
     /** JSON array of tread depths in 32nds, one per tire, taken at intake. */
     treadDepths: text("tread_depths"),
 
-    startsAt: integer("starts_at").notNull(),
-    endsAt: integer("ends_at").notNull(),
+    startsAt: bigint("starts_at", { mode: "number" }).notNull(),
+    endsAt: bigint("ends_at", { mode: "number" }).notNull(),
     status: text("status").notNull().default("active"), // StorageStatus
     priceCents: integer("price_cents").notNull(),
-    autoRenew: integer("auto_renew", { mode: "boolean" }).notNull().default(false),
+    autoRenew: boolean("auto_renew").notNull().default(false),
     /** Set once the customer has been told their swap window is open. */
-    reminderSentAt: integer("reminder_sent_at"),
+    reminderSentAt: bigint("reminder_sent_at", { mode: "number" }),
     notes: text("notes"),
     ...timestamps,
   },
@@ -655,17 +645,23 @@ export const storageContracts = sqliteTable(
     index("storage_contracts_status_idx").on(table.status),
     index("storage_contracts_bay_idx").on(table.bay),
     index("storage_contracts_ends_at_idx").on(table.endsAt),
+    /* One live contract per physical bay. Nothing stopped two sets being
+       assigned the same rack location before; now the database refuses it. */
+    uniqueIndex("storage_contracts_bay_live_unique")
+      .on(table.bay)
+      .where(oneOf(table.status, STORAGE_OCCUPYING_STATUSES)),
+    check("storage_contracts_status_check", oneOf(table.status, STORAGE_STATUSES)),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Shop floor
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const appointments = sqliteTable(
+export const appointments = pgTable(
   "appointments",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** "APT-2026-0417". */
     reference: text("reference").notNull(),
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
@@ -682,8 +678,8 @@ export const appointments = sqliteTable(
     type: text("type").notNull(), // AppointmentType
     /** Physical service bay, 1–4. */
     bay: integer("bay").notNull(),
-    startsAt: integer("starts_at").notNull(),
-    endsAt: integer("ends_at").notNull(),
+    startsAt: bigint("starts_at", { mode: "number" }).notNull(),
+    endsAt: bigint("ends_at", { mode: "number" }).notNull(),
     durationMinutes: integer("duration_minutes").notNull().default(60),
     status: text("status").notNull().default("booked"), // AppointmentStatus
     /** Free text the customer left, and the tech's note back. */
@@ -697,9 +693,16 @@ export const appointments = sqliteTable(
     index("appointments_starts_at_idx").on(table.startsAt),
     index("appointments_user_idx").on(table.userId),
     index("appointments_status_idx").on(table.status),
-    uniqueIndex("appointments_bay_slot_unique").on(table.bay, table.startsAt),
+    /* Cancelled appointments no longer hold their slot. The old index counted
+       them, so a cancellation made its slot unbookable forever. */
+    uniqueIndex("appointments_bay_slot_live_unique")
+      .on(table.bay, table.startsAt)
+      .where(sql`${table.status} <> 'cancelled'`),
+    check("appointments_status_check", oneOf(table.status, APPOINTMENT_STATUSES)),
+    check("appointments_type_check", oneOf(table.type, APPOINTMENT_TYPES)),
+    check("appointments_window_check", sql`${table.endsAt} > ${table.startsAt}`),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Promotions
@@ -716,25 +719,25 @@ export const appointments = sqliteTable(
  * combine with higher-priority promotions already applied but block any that
  * follow them.
  */
-export const promotions = sqliteTable(
+export const promotions = pgTable(
   "promotions",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     slug: text("slug").notNull(),
     name: text("name").notNull(),
     description: text("description"),
     type: text("type").notNull(), // PromotionType
 
     /** 1 = the shopper must enter a coupon code; 0 = applies automatically. */
-    requiresCode: integer("requires_code", { mode: "boolean" }).notNull().default(false),
-    stackable: integer("stackable", { mode: "boolean" }).notNull().default(true),
-    exclusive: integer("exclusive", { mode: "boolean" }).notNull().default(false),
+    requiresCode: boolean("requires_code").notNull().default(false),
+    stackable: boolean("stackable").notNull().default(true),
+    exclusive: boolean("exclusive").notNull().default(false),
     /** Lower runs first and wins ties. */
     priority: integer("priority").notNull().default(100),
 
     /** Null start = always started. Null end = no expiry. */
-    startsAt: integer("starts_at"),
-    endsAt: integer("ends_at"),
+    startsAt: bigint("starts_at", { mode: "number" }),
+    endsAt: bigint("ends_at", { mode: "number" }),
     status: text("status").notNull().default("active"), // PromotionStatus
     audience: text("audience").notNull().default("all"), // PromotionAudience
 
@@ -753,8 +756,15 @@ export const promotions = sqliteTable(
     index("promotions_status_idx").on(table.status),
     index("promotions_window_idx").on(table.startsAt, table.endsAt),
     index("promotions_priority_idx").on(table.priority),
+    check("promotions_type_check", oneOf(table.type, PROMOTION_TYPES)),
+    check("promotions_status_check", oneOf(table.status, PROMOTION_STATUSES)),
+    check("promotions_audience_check", oneOf(table.audience, PROMOTION_AUDIENCES)),
+    check(
+      "promotions_usage_within_limit",
+      sql`${table.usageLimit} is null or ${table.usageCount} <= ${table.usageLimit}`,
+    ),
   ],
-);
+).enableRLS();
 
 /**
  * Typed rules. `ruleType` is the discriminator and decides which other columns
@@ -773,10 +783,10 @@ export const promotions = sqliteTable(
  * fixedPriceCents. Ladders (4 tires save $80, 6 save $150) are two rule
  * triples on one promotion, distinguished by `tier`.
  */
-export const promotionRules = sqliteTable(
+export const promotionRules = pgTable(
   "promotion_rules",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     promotionId: integer("promotion_id")
       .notNull()
       .references(() => promotions.id, { onDelete: "cascade" }),
@@ -823,16 +833,16 @@ export const promotionRules = sqliteTable(
     index("promotion_rules_promotion_idx").on(table.promotionId),
     index("promotion_rules_type_idx").on(table.ruleType),
   ],
-);
+).enableRLS();
 
 /**
  * Codes are separate from promotions so one promotion can run several codes
  * (a public code and a per-influencer code) each with their own caps.
  */
-export const coupons = sqliteTable(
+export const coupons = pgTable(
   "coupons",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** Always stored uppercase; look up with the input uppercased. */
     code: text("code").notNull(),
     promotionId: integer("promotion_id")
@@ -842,10 +852,10 @@ export const coupons = sqliteTable(
     usageLimit: integer("usage_limit"),
     perCustomerLimit: integer("per_customer_limit"),
     usageCount: integer("usage_count").notNull().default(0),
-    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    active: boolean("active").notNull().default(true),
     /** Narrower window than the promotion's, when set. */
-    startsAt: integer("starts_at"),
-    endsAt: integer("ends_at"),
+    startsAt: bigint("starts_at", { mode: "number" }),
+    endsAt: bigint("ends_at", { mode: "number" }),
     /** Single-customer code, e.g. a service-recovery gesture. */
     restrictedToUserId: integer("restricted_to_user_id").references(() => users.id, {
       onDelete: "cascade",
@@ -856,23 +866,27 @@ export const coupons = sqliteTable(
   (table) => [
     uniqueIndex("coupons_code_unique").on(table.code),
     index("coupons_promotion_idx").on(table.promotionId),
+    check(
+      "coupons_usage_within_limit",
+      sql`${table.usageLimit} is null or ${table.usageCount} <= ${table.usageLimit}`,
+    ),
   ],
-);
+).enableRLS();
 
 /** One row per discount actually consumed, so usage caps are enforceable. */
-export const promotionRedemptions = sqliteTable(
+export const promotionRedemptions = pgTable(
   "promotion_redemptions",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     promotionId: integer("promotion_id")
       .notNull()
       .references(() => promotions.id, { onDelete: "cascade" }),
     couponId: integer("coupon_id").references(() => coupons.id, { onDelete: "set null" }),
-    orderId: integer("order_id").references(() => orders.id, { onDelete: "cascade" }),
+    orderId: integer("order_id").references(() => orders.id, { onDelete: "restrict" }),
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     code: text("code"),
     amountCents: integer("amount_cents").notNull(),
-    redeemedAt: integer("redeemed_at").notNull(),
+    redeemedAt: bigint("redeemed_at", { mode: "number" }).notNull(),
     ...timestamps,
   },
   (table) => [
@@ -880,19 +894,19 @@ export const promotionRedemptions = sqliteTable(
     index("promotion_redemptions_user_idx").on(table.userId),
     index("promotion_redemptions_order_idx").on(table.orderId),
   ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Inventory — an audit trail, not a mutable number
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const inventoryMovements = sqliteTable(
+export const inventoryMovements = pgTable(
   "inventory_movements",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     productId: integer("product_id")
       .notNull()
-      .references(() => products.id, { onDelete: "cascade" }),
+      .references(() => products.id, { onDelete: "restrict" }),
     sku: text("sku").notNull(),
     /** Signed: positive receives stock, negative consumes it. Never zero. */
     delta: integer("delta").notNull(),
@@ -906,7 +920,7 @@ export const inventoryMovements = sqliteTable(
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     unitCostCents: integer("unit_cost_cents"),
     note: text("note"),
-    occurredAt: integer("occurred_at").notNull(),
+    occurredAt: bigint("occurred_at", { mode: "number" }).notNull(),
     ...posColumns,
     ...timestamps,
   },
@@ -915,78 +929,18 @@ export const inventoryMovements = sqliteTable(
     index("inventory_movements_occurred_at_idx").on(table.occurredAt),
     index("inventory_movements_order_idx").on(table.orderId),
     index("inventory_movements_external_ref_idx").on(table.externalRef),
+    check("inventory_movements_reason_check", oneOf(table.reason, INVENTORY_REASONS)),
   ],
-);
-
-/* ────────────────────────────────────────────────────────────────────────────
-   POS integration. No adapter exists yet; these tables are the contract it
-   will be written against. See src/db/README.md.
-   ──────────────────────────────────────────────────────────────────────────*/
-
-/** Append-only queue of local changes waiting for the POS adapter to drain. */
-export const posOutbox = sqliteTable(
-  "pos_outbox",
-  {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    entity: text("entity").notNull(), // PosEntity
-    entityId: integer("entity_id").notNull(),
-    operation: text("operation").notNull(), // PosOperation
-    /** JSON snapshot of the row as it was when queued. */
-    payload: text("payload").notNull(),
-    status: text("status").notNull().default("pending"), // PosOutboxStatus
-    attempts: integer("attempts").notNull().default(0),
-    lastError: text("last_error"),
-    /** Backoff gate: a worker only claims rows whose availableAt has passed. */
-    availableAt: integer("available_at").notNull(),
-    claimedAt: integer("claimed_at"),
-    claimedBy: text("claimed_by"),
-    sentAt: integer("sent_at"),
-    /** entity:entityId:revision — lets a worker collapse repeat writes. */
-    dedupeKey: text("dedupe_key"),
-    ...timestamps,
-  },
-  (table) => [
-    index("pos_outbox_status_idx").on(table.status, table.availableAt),
-    index("pos_outbox_entity_idx").on(table.entity, table.entityId),
-    index("pos_outbox_dedupe_idx").on(table.dedupeKey),
-  ],
-);
-
-/** Every sync attempt in either direction, kept for reconciliation. */
-export const posSyncLog = sqliteTable(
-  "pos_sync_log",
-  {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    /** "push" = we sent it to the POS. "pull" = the POS sent it to us. */
-    direction: text("direction").notNull(),
-    entity: text("entity").notNull(), // PosEntity
-    entityId: integer("entity_id"),
-    externalRef: text("external_ref"),
-    operation: text("operation").notNull(),
-    /** "ok" | "error" | "skipped" | "conflict". */
-    status: text("status").notNull(),
-    message: text("message"),
-    payload: text("payload"),
-    durationMs: integer("duration_ms"),
-    outboxId: integer("outbox_id").references(() => posOutbox.id, { onDelete: "set null" }),
-    occurredAt: integer("occurred_at").notNull(),
-    ...timestamps,
-  },
-  (table) => [
-    index("pos_sync_log_entity_idx").on(table.entity, table.entityId),
-    index("pos_sync_log_occurred_at_idx").on(table.occurredAt),
-    index("pos_sync_log_status_idx").on(table.status),
-  ],
-);
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Audit
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const auditLog = sqliteTable(
+export const auditLog = pgTable(
   "audit_log",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     /** Frozen copies so the log still reads after the account is gone. */
     actorEmail: text("actor_email"),
@@ -1000,7 +954,7 @@ export const auditLog = sqliteTable(
     before: text("before"),
     after: text("after"),
     ip: text("ip"),
-    occurredAt: integer("occurred_at").notNull(),
+    occurredAt: bigint("occurred_at", { mode: "number" }).notNull(),
     ...timestamps,
   },
   (table) => [
@@ -1008,7 +962,104 @@ export const auditLog = sqliteTable(
     index("audit_log_occurred_at_idx").on(table.occurredAt),
     index("audit_log_user_idx").on(table.userId),
   ],
-);
+).enableRLS();
+
+/* ────────────────────────────────────────────────────────────────────────────
+   The storefront assistant
+
+   Conversations are kept for two reasons: so the shop can read what customers
+   actually ask, which is the most honest product research available; and so a
+   complaint about a wrong answer can be traced to the turn that gave it.
+
+   ── PERSONAL DATA ──────────────────────────────────────────────────────────
+   Visitors type names, plates and phone numbers into chat windows. This table
+   therefore holds personal information and needs to be named in the shop's
+   privacy notice, with a retention period the shop is willing to honour.
+   Card-shaped digit runs are replaced before a row is written (see
+   src/lib/chat/guardrails.ts) because a card number in here would be in every
+   backup from that moment on.
+   ──────────────────────────────────────────────────────────────────────────*/
+
+/* ────────────────────────────────────────────────────────────────────────────
+   One-time emailed tokens: password reset, email verification, staff invite,
+   email change.
+
+   Each is a bearer credential, so each is stored HASHED like a password — a
+   leaked backup yields no usable links. Single use, short lived, and one table
+   so the rules cannot drift between four near-copies.
+   ──────────────────────────────────────────────────────────────────────────*/
+
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** AuthTokenPurpose. */
+    purpose: text("purpose").notNull(),
+    /** SHA-256 of the token. The plaintext exists only in the email. */
+    tokenHash: text("token_hash").notNull(),
+    /** For email_change: the address being proved. For staff_invite: who it went to. */
+    targetEmail: text("target_email"),
+    expiresAt: ms("expires_at").notNull(),
+    /** Set the moment it is spent, so a second use is refused. */
+    usedAt: ms("used_at"),
+    /** Who asked. Kept for abuse investigation, not for authorisation. */
+    requestedIp: text("requested_ip"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("auth_tokens_hash_unique").on(table.tokenHash),
+    index("auth_tokens_user_purpose_idx").on(table.userId, table.purpose),
+    index("auth_tokens_expires_idx").on(table.expiresAt),
+    check("auth_tokens_purpose_check", oneOf(table.purpose, AUTH_TOKEN_PURPOSES)),
+  ],
+).enableRLS();
+
+export const chatConversations = pgTable(
+  "chat_conversations",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    /**
+     * Opaque id held by the browser. NOT a credential: it grants nothing, and
+     * identity always comes from the session cookie. Its only job is to join a
+     * visitor's turns together across a page navigation.
+     */
+    token: text("token").notNull(),
+    /** Set if they were signed in. Survives as null if the account is deleted. */
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Which backend answered: "gemini" or "scripted". */
+    provider: text("provider").notNull(),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    lastMessageAt: bigint("last_message_at", { mode: "number" }).notNull(),
+    messageCount: integer("message_count").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("chat_conversations_token_unique").on(table.token),
+    index("chat_conversations_user_idx").on(table.userId),
+    index("chat_conversations_last_idx").on(table.lastMessageAt),
+  ],
+).enableRLS();
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    content: text("content").notNull(),
+    /** JSON array of the tool names this turn used. Empty for a user turn. */
+    toolsUsed: text("tools_used"),
+    /** End to end, including tool round-trips. Null on a user turn. */
+    latencyMs: integer("latency_ms"),
+    ...timestamps,
+  },
+  (table) => [index("chat_messages_conversation_idx").on(table.conversationId, table.id)],
+).enableRLS();
 
 /* ────────────────────────────────────────────────────────────────────────────
    Kaissa, the shop's POS. Spec: docs/KAISSA_STOREFRONT_INTEGRATION.md
@@ -1018,55 +1069,14 @@ export const auditLog = sqliteTable(
    database built before they existed.
    ──────────────────────────────────────────────────────────────────────────*/
 
-export const KAISSA_SYNC_KINDS = ["catalog_full", "catalog_incremental"] as const;
-export type KaissaSyncKind = (typeof KAISSA_SYNC_KINDS)[number];
-
-export const KAISSA_SYNC_STATUSES = ["running", "ok", "failed"] as const;
-export type KaissaSyncStatus = (typeof KAISSA_SYNC_STATUSES)[number];
-
-/**
- * Where a web order stands with Kaissa (spec section 6.4):
- *   pending    saved before the payment is authorised; the only state ever resent
- *   sent       201, or 200 with idempotent_replay; the payment was captured
- *   refused    422 VAL_ORDER_UNFULFILLABLE or 409 VAL_CHANNEL_INACTIVE; voided
- *   failed     400, 401, 413 or another 4xx, a bug or a bad key; voided
- *   abandoned  never confirmed, voided before the authorisation lapsed
- */
-export const KAISSA_ORDER_STATES = ["pending", "sent", "refused", "failed", "abandoned"] as const;
-export type KaissaOrderState = (typeof KAISSA_ORDER_STATES)[number];
-
-export const PAYMENT_PROVIDER_IDS = ["simulated"] as const;
-export type PaymentProviderId = (typeof PAYMENT_PROVIDER_IDS)[number];
-
-/** authorised -> captured | voided. `refunded` and `failed` are for a real provider to record. */
-export const PAYMENT_STATES = ["authorised", "captured", "voided", "refunded", "failed"] as const;
-export type PaymentState = (typeof PAYMENT_STATES)[number];
-
-export const EMAIL_KINDS = [
-  "order_exception",
-  "order_delayed",
-  "customer_order_delayed",
-  "order_refused",
-  "order_cancelled",
-  "order_returned",
-  "appointment_request",
-  "customer_cancel_request",
-  "integration_alert",
-] as const;
-export type EmailKind = (typeof EMAIL_KINDS)[number];
-
-/** Nothing sends email yet, so every row stays `queued`. */
-export const EMAIL_STATUSES = ["queued", "sent", "failed"] as const;
-export type EmailStatus = (typeof EMAIL_STATUSES)[number];
-
 /** One row per catalogue sync, so admin can see when Kaissa was last read and what it said. */
-export const kaissaSyncRuns = sqliteTable(
+export const kaissaSyncRuns = pgTable(
   "kaissa_sync_runs",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     kind: text("kind").notNull(), // KaissaSyncKind
-    startedAt: integer("started_at").notNull().default(now),
-    finishedAt: integer("finished_at"),
+    startedAt: bigint("started_at", { mode: "number" }).notNull().default(now),
+    finishedAt: bigint("finished_at", { mode: "number" }),
     status: text("status").notNull().default("running"), // KaissaSyncStatus
     pages: integer("pages").notNull().default(0),
     productsSeen: integer("products_seen").notNull().default(0),
@@ -1081,8 +1091,9 @@ export const kaissaSyncRuns = sqliteTable(
   (table) => [
     index("kaissa_sync_runs_kind_started_idx").on(table.kind, table.startedAt),
     index("kaissa_sync_runs_status_idx").on(table.status),
+    check("kaissa_sync_runs_status_check", oneOf(table.status, KAISSA_SYNC_STATUSES)),
   ],
-);
+).enableRLS();
 
 /**
  * The website's copy of Kaissa's catalogue, for browsing and search only.
@@ -1090,7 +1101,7 @@ export const kaissaSyncRuns = sqliteTable(
  * (hard rule 3, spec section 8). `updated_since` misses price, stock and
  * listing changes, so a full resync runs at least nightly.
  */
-export const kaissaListings = sqliteTable(
+export const kaissaListings = pgTable(
   "kaissa_listings",
   {
     /** Kaissa's website SKU. Orders go against this. */
@@ -1111,18 +1122,18 @@ export const kaissaListings = sqliteTable(
     speedRating: text("speed_rating"),
     unitOfMeasure: text("unit_of_measure"),
     // The boolean defaults fail closed: a row written without them caps quantity and cannot be ordered.
-    stocked: integer("stocked", { mode: "boolean" }).notNull().default(true),
+    stocked: boolean("stocked").notNull().default(true),
     imageUrl: text("image_url"),
     /** Units Kaissa may promise. Null when not stocked. */
     available: integer("available"),
-    inStock: integer("in_stock", { mode: "boolean" }).notNull().default(false),
-    backorderable: integer("backorderable", { mode: "boolean" }).notNull().default(false),
-    orderable: integer("orderable", { mode: "boolean" }).notNull().default(false),
+    inStock: boolean("in_stock").notNull().default(false),
+    backorderable: boolean("backorderable").notNull().default(false),
+    orderable: boolean("orderable").notNull().default(false),
     /** Kaissa's updated_at, verbatim ISO 8601. */
     kaissaUpdatedAt: text("kaissa_updated_at"),
     /** A local products row this listing was matched to, if any. */
     productId: integer("product_id").references(() => products.id, { onDelete: "set null" }),
-    syncedAt: integer("synced_at"),
+    syncedAt: bigint("synced_at", { mode: "number" }),
     /** Not a foreign key: sync runs are a log and can be pruned without touching listings. */
     syncRunId: integer("sync_run_id"),
     ...timestamps,
@@ -1132,17 +1143,17 @@ export const kaissaListings = sqliteTable(
     index("kaissa_listings_kaissa_product_idx").on(table.kaissaProductId),
     index("kaissa_listings_tire_size_idx").on(table.tireSize),
   ],
-);
+).enableRLS();
 
 /**
  * One row per payment authorisation. No card data, ever: the provider's opaque
  * reference, the amount, the state and when it changed. `amountCents` is the
  * order's channel_total. Written only through src/lib/payments.
  */
-export const payments = sqliteTable(
+export const payments = pgTable(
   "payments",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     provider: text("provider").notNull(), // PaymentProviderId
     /** The provider's opaque id for this authorisation. */
     reference: text("reference").notNull(),
@@ -1153,12 +1164,12 @@ export const payments = sqliteTable(
     amountCents: integer("amount_cents").notNull(),
     currency: text("currency").notNull().default("CAD"),
     state: text("state").notNull(), // PaymentState
-    authorisedAt: integer("authorised_at"),
-    capturedAt: integer("captured_at"),
-    voidedAt: integer("voided_at"),
+    authorisedAt: bigint("authorised_at", { mode: "number" }),
+    capturedAt: bigint("captured_at", { mode: "number" }),
+    voidedAt: bigint("voided_at", { mode: "number" }),
     voidReason: text("void_reason"),
     /** The hold lapses here. Capture refuses after it; void still works. */
-    expiresAt: integer("expires_at"),
+    expiresAt: bigint("expires_at", { mode: "number" }),
     lastError: text("last_error"),
     ...timestamps,
   },
@@ -1166,8 +1177,9 @@ export const payments = sqliteTable(
     uniqueIndex("payments_reference_unique").on(table.reference),
     index("payments_order_idx").on(table.orderId),
     index("payments_state_expires_idx").on(table.state, table.expiresAt),
+    check("payments_state_check", oneOf(table.state, PAYMENT_STATES)),
   ],
-);
+).enableRLS();
 
 /**
  * The pending record of spec section 6.4: one row per web order handed to
@@ -1176,10 +1188,10 @@ export const payments = sqliteTable(
  * created once and never regenerated (hard rule 6). Kaissa owns the order's
  * status; the website only reads it back.
  */
-export const kaissaOrders = sqliteTable(
+export const kaissaOrders = pgTable(
   "kaissa_orders",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     /** No ON DELETE action: an order that reached Kaissa cannot be deleted by accident. */
     orderId: integer("order_id")
       .notNull()
@@ -1191,8 +1203,8 @@ export const kaissaOrders = sqliteTable(
     state: text("state").notNull().default("pending"), // KaissaOrderState
     attempts: integer("attempts").notNull().default(0),
     /** Backoff gate for the retry job. */
-    nextAttemptAt: integer("next_attempt_at"),
-    firstAttemptAt: integer("first_attempt_at"),
+    nextAttemptAt: bigint("next_attempt_at", { mode: "number" }),
+    firstAttemptAt: bigint("first_attempt_at", { mode: "number" }),
     /** The last failure as Kaissa reported it. Never the key. */
     lastErrorCode: text("last_error_code"),
     lastHttpStatus: integer("last_http_status"),
@@ -1205,10 +1217,10 @@ export const kaissaOrders = sqliteTable(
     kaissaStatus: text("kaissa_status"), // received | accepted | fulfilled | cancelled | returned
     /** JSON array of OrderException. */
     exceptions: text("exceptions"),
-    idempotentReplay: integer("idempotent_replay", { mode: "boolean" }).notNull().default(false),
-    statusCheckedAt: integer("status_checked_at"),
+    idempotentReplay: boolean("idempotent_replay").notNull().default(false),
+    statusCheckedAt: bigint("status_checked_at", { mode: "number" }),
     /** Set once the shop and the customer have been told the order is delayed. */
-    delayNotifiedAt: integer("delay_notified_at"),
+    delayNotifiedAt: bigint("delay_notified_at", { mode: "number" }),
     /** The Kaissa status the shop was last emailed about, so each change notifies once. */
     lastNotifiedStatus: text("last_notified_status"),
     ...timestamps,
@@ -1219,37 +1231,202 @@ export const kaissaOrders = sqliteTable(
     index("kaissa_orders_state_next_attempt_idx").on(table.state, table.nextAttemptAt),
     index("kaissa_orders_kaissa_status_idx").on(table.kaissaStatus),
     index("kaissa_orders_payment_idx").on(table.paymentId),
+    check("kaissa_orders_state_check", oneOf(table.state, KAISSA_ORDER_STATES)),
   ],
-);
+).enableRLS();
 
 /**
- * The shop's email as rows: nothing is sent, staff read them in admin. Plain
- * text only, rendered as text. A non-null `dedupeKey` makes a notification
- * once-only however often the code path runs; NULL keys never collide.
+ * Every email the system sends, as a delivery queue with a record of what
+ * happened. See src/lib/email for the rules; the two that shape this table:
+ *
+ *   - An `auth` email's body is NEVER stored. A password-reset link in this
+ *     table was readable by any staff member through /admin/emails, which let
+ *     staff take over the owner's account. Auth mail is sent at once and the
+ *     row keeps a placeholder as the record that it went.
+ *   - Delivery is claimed (`sending`) before it is attempted, so two senders
+ *     cannot deliver one row twice, and retried with backoff up to a limit.
+ *
+ * A non-null `dedupeKey` makes a notification once-only however often the code
+ * path runs; NULL keys never collide.
  */
-export const emailOutbox = sqliteTable(
+export const emailOutbox = pgTable(
   "email_outbox",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
     kind: text("kind").notNull(), // EmailKind
+    /** EmailCategory: decides consent rules, retention and whether the body is kept. */
+    category: text("category").notNull().default("transactional"),
     toAddress: text("to_address").notNull(),
     subject: text("subject").notNull(),
+    /** Plain text. For `auth` mail, a placeholder — the real body is never persisted. */
     bodyText: text("body_text").notNull(),
     orderId: integer("order_id").references(() => orders.id, { onDelete: "set null" }),
     /** Order number, external order id or appointment reference: whatever staff search by. */
     relatedRef: text("related_ref"),
     status: text("status").notNull().default("queued"), // EmailStatus
     dedupeKey: text("dedupe_key"),
-    sentAt: integer("sent_at"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Backoff gate: a sender only claims rows whose nextAttemptAt has passed. */
+    nextAttemptAt: ms("next_attempt_at"),
+    /** When a sender took the `sending` claim. A stale claim is released and retried. */
+    claimedAt: ms("claimed_at"),
+    /** Which transport sent it, and that transport's id for the message. */
+    provider: text("provider"),
+    providerMessageId: text("provider_message_id"),
+    sentAt: ms("sent_at"),
     lastError: text("last_error"),
     ...timestamps,
   },
   (table) => [
     uniqueIndex("email_outbox_dedupe_key_unique").on(table.dedupeKey),
     index("email_outbox_status_created_idx").on(table.status, table.createdAt),
+    index("email_outbox_status_next_attempt_idx").on(table.status, table.nextAttemptAt),
     index("email_outbox_order_idx").on(table.orderId),
+    check("email_outbox_status_check", oneOf(table.status, EMAIL_STATUSES)),
+    check("email_outbox_category_check", oneOf(table.category, EMAIL_CATEGORIES)),
   ],
-);
+).enableRLS();
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Money that went back
+   ──────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * One row per refund, full or partial. `orders.refundedCents` is the running
+ * total and must equal the sum of these; a status label alone ("refunded") was
+ * all the old flow recorded, which told the accountant nothing about how much,
+ * when, how, or on whose authority.
+ */
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "restrict" }),
+    amountCents: integer("amount_cents").notNull(),
+    /** RefundMethod: at the counter, back to a card, or recorded in Kaissa. */
+    method: text("method").notNull(),
+    reason: text("reason").notNull(),
+    /** The provider's reference for a card refund. */
+    providerRef: text("provider_ref"),
+    /** Who authorised it. Always the owner (see the refund authority rule). */
+    recordedBy: integer("recorded_by").references(() => users.id, { onDelete: "set null" }),
+    /** Whether the tires went back on the shelf. Fitted tires do not. */
+    restocked: boolean("restocked").notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    index("refunds_order_idx").on(table.orderId),
+    check("refunds_amount_positive", sql`${table.amountCents} > 0`),
+    check("refunds_method_check", oneOf(table.method, REFUND_METHODS)),
+  ],
+).enableRLS();
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Consent — CASL and PIPEDA
+   ──────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * Append-only. CASL puts the burden of proving express consent on the sender:
+ * when it was given, how, and under what wording. A boolean on the user row
+ * proves none of that. `users.marketingOptIn` remains as the CURRENT state for
+ * fast reads; this table is the evidence behind it and must agree with it.
+ */
+export const consentEvents = pgTable(
+  "consent_events",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    /** Null for someone with no account, e.g. an unsubscribe by address. */
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** The address the consent was about, frozen at the time. */
+    email: text("email").notNull(),
+    kind: text("kind").notNull(), // ConsentKind
+    action: text("action").notNull(), // ConsentAction
+    source: text("source").notNull(), // ConsentSource
+    /** The exact wording or document version the person was shown. */
+    wording: text("wording").notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    /** Staff member who recorded a verbal or phone consent. */
+    recordedBy: integer("recorded_by").references(() => users.id, { onDelete: "set null" }),
+    occurredAt: ms("occurred_at").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("consent_events_user_idx").on(table.userId),
+    index("consent_events_email_idx").on(sql`lower(${table.email})`),
+    check("consent_events_kind_check", oneOf(table.kind, CONSENT_KINDS)),
+    check("consent_events_action_check", oneOf(table.action, CONSENT_ACTIONS)),
+    check("consent_events_source_check", oneOf(table.source, CONSENT_SOURCES)),
+  ],
+).enableRLS();
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Shared counters and scheduled work
+   ──────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * Attempt counters for sign-in, registration, resets and the rest.
+ *
+ * In the database rather than in memory because a serverless deployment runs
+ * many copies of the app at once: an in-memory limit of ten attempts was ten
+ * per copy, which is no limit at all. One upsert per attempt is the whole cost.
+ */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    /** "login:account:42", "register:ip:1.2.3.4" — bucket and caller together. */
+    key: text("key").primaryKey(),
+    count: integer("count").notNull().default(0),
+    resetAt: ms("reset_at").notNull(),
+    updatedAt: ms("updated_at").notNull().default(now),
+  },
+  (table) => [index("rate_limits_reset_idx").on(table.resetAt)],
+).enableRLS();
+
+/**
+ * One row per scheduled-job run. Two jobs: the health check reads the most
+ * recent run of each to say "email last drained 40 seconds ago" (or "3 days
+ * ago", which is the point), and a stuck `running` row is how an operator sees
+ * a job that died mid-flight.
+ */
+export const jobRuns = pgTable(
+  "job_runs",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("running"), // JobRunStatus
+    startedAt: ms("started_at").notNull(),
+    finishedAt: ms("finished_at"),
+    durationMs: integer("duration_ms"),
+    /** A short summary: "sent 4, failed 0". Never personal data. */
+    detail: text("detail"),
+    ...timestamps,
+  },
+  (table) => [
+    index("job_runs_name_started_idx").on(table.name, table.startedAt),
+    /* The overlap lease. At most one `running` row per job, so two cron
+       invocations of the same job cannot both start — the second insert fails
+       and that run records itself as skipped. This is a table constraint
+       rather than pg_advisory_lock because Supabase's transaction pooler hands
+       each statement to whichever backend is free, and a session-level lock
+       taken on one backend is not held on the next. A run that dies without
+       finishing is expired by the job runner before it tries to start. */
+    uniqueIndex("job_runs_one_running_unique")
+      .on(table.name)
+      .where(sql`${table.status} = 'running'`),
+    check("job_runs_status_check", oneOf(table.status, JOB_RUN_STATUSES)),
+  ],
+).enableRLS();
+
+/**
+ * Counters for the human references on appointments and storage contracts.
+ * These were `max(reference) + 1`, which two simultaneous checkouts both read
+ * and both used — the unique index then failed one of them at the last step.
+ */
+export const appointmentReferenceSeq = pgSequence("appointment_reference_seq", { startWith: 1 });
+export const storageReferenceSeq = pgSequence("storage_reference_seq", { startWith: 1 });
 
 export type KaissaSyncRun = typeof kaissaSyncRuns.$inferSelect;
 export type NewKaissaSyncRun = typeof kaissaSyncRuns.$inferInsert;
@@ -1290,44 +1467,13 @@ export type PromotionRule = typeof promotionRules.$inferSelect;
 export type Coupon = typeof coupons.$inferSelect;
 export type PromotionRedemption = typeof promotionRedemptions.$inferSelect;
 export type InventoryMovement = typeof inventoryMovements.$inferSelect;
-export type PosOutboxRow = typeof posOutbox.$inferSelect;
-export type PosSyncLogRow = typeof posSyncLog.$inferSelect;
 export type AuditLogRow = typeof auditLog.$inferSelect;
-
-/* ────────────────────────────────────────────────────────────────────────────
-   Helpers for the TEXT-encoded JSON columns
-   ──────────────────────────────────────────────────────────────────────────*/
-
-/** Parse a TEXT column holding a JSON array. Bad data degrades to []. */
-export function parseJsonArray<T = string>(value: string | null | undefined): T[] {
-  if (!value) return [];
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Encode a list for a TEXT column. Empty lists are stored as null. */
-export function toJsonArray(value: readonly unknown[] | null | undefined): string | null {
-  if (!value || value.length === 0) return null;
-  return JSON.stringify(value);
-}
-
-/** "225/65R17" — the one place the display size is assembled. */
-export function sizeCodeOf(width: number, aspect: number, rim: number): string {
-  return `${width}/${aspect}R${rim}`;
-}
-
-/** "225/65R17 102H" — size plus load/speed. Always rendered in font-mono. */
-export function fullSizeCode(
-  width: number,
-  aspect: number,
-  rim: number,
-  loadIndex?: string | null,
-  speedRating?: string | null,
-): string {
-  const base = sizeCodeOf(width, aspect, rim);
-  return loadIndex && speedRating ? `${base} ${loadIndex}${speedRating}` : base;
-}
+export type AuthTokenRow = typeof authTokens.$inferSelect;
+export type RefundRow = typeof refunds.$inferSelect;
+export type ConsentEventRow = typeof consentEvents.$inferSelect;
+export type RateLimitRow = typeof rateLimits.$inferSelect;
+export type JobRunRow = typeof jobRuns.$inferSelect;
+export type ChatConversationRow = typeof chatConversations.$inferSelect;
+export type NewChatConversation = typeof chatConversations.$inferInsert;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
+export type NewChatMessage = typeof chatMessages.$inferInsert;

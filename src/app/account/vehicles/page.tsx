@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { VehicleManager, type EditableVehicle } from "@/components/account/VehicleManager";
 import { formatDay, vehicleLabel } from "@/components/auth/format";
 import { SHOP_HREF, shopSizeHref } from "@/components/auth/routes";
 import { storageStatusLabel } from "@/components/auth/StatusChip";
@@ -14,7 +15,13 @@ import {
 } from "@/db";
 import { setDefaultVehicleAction } from "@/lib/auth/actions";
 import { requireUser } from "@/lib/auth/session";
+import { STORAGE_OCCUPYING_STATUSES } from "@/db/enums";
 import { and, asc, desc, eq } from "drizzle-orm";
+
+/** A contract in one of these statuses means the shop is holding the car's tires. */
+function isOccupying(status: string): boolean {
+  return (STORAGE_OCCUPYING_STATUSES as readonly string[]).includes(status);
+}
 
 export const metadata: Metadata = {
   title: "Vehicles",
@@ -98,6 +105,21 @@ export default async function VehiclesPage() {
 
   const primary = enriched.find((entry) => entry.vehicle.isDefault) ?? enriched[0] ?? null;
 
+  /* The manage list needs one extra fact per car: whether the shop is holding
+     its tires right now, which is what blocks removal. Derived from the
+     contracts already loaded above rather than a second query. */
+  const editable: EditableVehicle[] = enriched.map(({ vehicle, contracts }) => ({
+    id: vehicle.id,
+    year: vehicle.year,
+    make: vehicle.make,
+    model: vehicle.model,
+    trim: vehicle.trim,
+    nickname: vehicle.nickname,
+    plate: vehicle.plate,
+    sizeCode: vehicle.sizeCode,
+    inStorage: contracts.some((contract) => isOccupying(contract.status)),
+  }));
+
   return (
     <div className="flex flex-col gap-s-6">
       <header className="flex flex-col gap-s-3">
@@ -118,11 +140,13 @@ export default async function VehiclesPage() {
             No vehicles saved
           </h2>
           <p className="text-body text-steel">
-            We add a vehicle to your account the first time we fit tires to it.
-            You can also find yours by year, make and model in the tire search.
+            We add a vehicle the first time we fit tires to it — or add one yourself
+            now, and the shop will have your size on file before you arrive.
           </p>
           <div>
-            <Button href={SHOP_HREF}>Find my size</Button>
+            <Button href={SHOP_HREF} variant="secondary">
+              Find my size
+            </Button>
           </div>
         </Card>
       ) : (
@@ -269,6 +293,16 @@ export default async function VehiclesPage() {
           </div>
         </>
       )}
+
+      <section className="flex flex-col gap-s-4 border-t border-edge pt-s-5">
+        <div className="flex flex-col gap-s-1">
+          <h2 className="text-subhead text-chrome">Manage your vehicles</h2>
+          <p className="max-w-[62ch] text-small text-steel">
+            Add the car you are shopping for, correct a size, or take one off the list.
+          </p>
+        </div>
+        <VehicleManager vehicles={editable} />
+      </section>
     </div>
   );
 }

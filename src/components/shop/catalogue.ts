@@ -20,14 +20,78 @@
  *
  * This is browsing data only. Nothing is sold from it: add to cart and
  * checkout re-read `orderable` live (section 8).
+ *
+ * ── Caching, and why there are two kinds ──
+ * The home page alone asks for the catalogue four times (the page, two
+ * summaries and the header's menu), and a product page asks for its tire
+ * twice (metadata and body). On Supabase each ask is a network round trip,
+ * so every loader here is wrapped in React `cache()`: one database read per
+ * request, however many components ask. `cache()` lives exactly as long as
+ * the request, which is what makes it correct on serverless — it can never
+ * serve one visitor's render to another, or outlive an edit.
+ *
+ * Underneath that, two small module-level TTL memos (sales counts, Kaissa
+ * listings) spare a warm instance from re-reading tables that change at most
+ * nightly. They are per instance, so on Vercel an edit or a sync shows up
+ * everywhere within the TTL; `resetCatalogueCaches()` makes it immediate on
+ * the instance that made the change. Each memo holds a PROMISE, so a burst
+ * of requests on a cold instance shares one query instead of each firing its
+ * own, and a failed read is never remembered.
  */
 
 import { and, eq, sql } from "drizzle-orm";
+import { cache } from "react";
 
 import { brands, db, orderLines, parseJsonArray, products, schema } from "@/db";
 import { isKaissaEnabled } from "@/lib/kaissa/config";
 
-import { loadLivePromotionBadges, type PromotionBadge } from "./promotion-badges";
+import { loadLivePromotionBadges, type BadgeResolver, type PromotionBadge } from "./promotion-badges";
+
+/* ─────────────────────────────────────────────────────────────── brands ──── */
+
+/**
+ * What a tire with no brand is called on the storefront (P-069).
+ *
+ * The UI used to print the shop's own name for any tire whose brand was
+ * missing, so a Kaissa listing with a blank brand was sold as the house brand,
+ * under a name the business is retiring. A house label comes ONLY from a
+ * brand row marked `house`; a missing brand is simply unbranded.
+ */
+export const UNBRANDED_LABEL = "Unbranded";
+
+/** The brand line for a tire: its brand's name, or the neutral label. Never the shop's name by default. */
+export function brandLabel(name: string | null | undefined): string {
+  const trimmed = (name ?? "").trim();
+  return trimmed === "" ? UNBRANDED_LABEL : trimmed;
+}
+
+/** One badge resolver per request, shared by every loader that needs one. */
+const liveBadges = cache((): Promise<BadgeResolver> => loadLivePromotionBadges());
+
+/**
+ * A module-level memo of one async read, per instance, for `ttlMs`. Concurrent
+ * callers share the in-flight promise; a rejected read is dropped at once so
+ * the next caller retries instead of inheriting the failure.
+ */
+export function ttlMemo<T>(ttlMs: number, load: () => Promise<T>): { get: () => Promise<T>; reset: () => void } {
+  let entry: { at: number; value: Promise<T> } | null = null;
+  return {
+    get() {
+      const nowMs = Date.now();
+      if (entry && nowMs - entry.at < ttlMs) return entry.value;
+      const value = load();
+      const current = { at: nowMs, value };
+      entry = current;
+      value.catch(() => {
+        if (entry === current) entry = null;
+      });
+      return value;
+    },
+    reset() {
+      entry = null;
+    },
+  };
+}
 
 /* ────────────────────────────────────────────────────────────── row shape ── */
 
@@ -59,7 +123,9 @@ export type CatalogueTire = {
   name: string;
   line: string | null;
   brandSlug: string | null;
-  brandName: string | null;
+  /** Never null, and never the shop's own name for a tire with no brand: see brandLabel. */
+  brandName: string;
+  /** True only for a brand row marked as the house brand. */
   brandHouse: boolean;
   category: string;
   blurb: string | null;
@@ -301,14 +367,11 @@ function sortTires(rows: CatalogueTire[], sort: SortKey): CatalogueTire[] {
 
 /* ─────────────────────────────────────────────────────────────── loading ── */
 
-let popularityCache: { at: number; map: Map<string, number> } | null = null;
 const POPULARITY_TTL_MS = 30_000;
 
-async function popularityBySku(): Promise<Map<string, number>> {
-  const nowMs = Date.now();
-  if (popularityCache && nowMs - popularityCache.at < POPULARITY_TTL_MS) {
-    return popularityCache.map;
-  }
+/* Units sold per SKU. `sum(integer)` is bigint on Postgres; the explicit cast
+   keeps it a plain number on every driver. */
+const popularity = ttlMemo(POPULARITY_TTL_MS, async (): Promise<Map<string, number>> => {
   const rows = await db
     .select({
       sku: orderLines.sku,
@@ -318,8 +381,11 @@ async function popularityBySku(): Promise<Map<string, number>> {
     .groupBy(orderLines.sku);
   const map = new Map<string, number>();
   for (const row of rows) map.set(row.sku, Number(row.sold) || 0);
-  popularityCache = { at: nowMs, map };
   return map;
+});
+
+function popularityBySku(): Promise<Map<string, number>> {
+  return popularity.get();
 }
 
 function toTire(
@@ -336,7 +402,7 @@ function toTire(
     name: row.name,
     line: row.line,
     brandSlug: row.brandSlug,
-    brandName: row.brandName,
+    brandName: brandLabel(row.brandName),
     brandHouse: row.brandHouse ?? false,
     category: row.category,
     blurb: row.blurb,
@@ -369,31 +435,37 @@ function toTire(
 type ListingRow = typeof schema.kaissaListings.$inferSelect;
 
 /**
- * Short TTL, not a request memo: /tires calls loadTires once for the rows and
- * again for each facet's empty state, and the whole point of the sync table is
- * that it changes at most nightly.
+ * Short TTL on top of the per-request cache: the sync table changes at most
+ * nightly, so a warm instance need not re-read it on every request.
  */
 const LISTING_TTL_MS = 10_000;
-let listingCache: { at: number; rows: Map<string, ListingRow> } | null = null;
 
-/** Kaissa's last synced catalogue, keyed by website SKU. Null in demo mode. */
-async function loadListings(): Promise<Map<string, ListingRow> | null> {
-  if (!isKaissaEnabled()) return null;
-
-  const nowMs = Date.now();
-  if (listingCache && nowMs - listingCache.at < LISTING_TTL_MS) return listingCache.rows;
-
+const listings = ttlMemo(LISTING_TTL_MS, async (): Promise<Map<string, ListingRow>> => {
   const rows = await db.select().from(schema.kaissaListings);
   const map = new Map<string, ListingRow>();
   // Hard rule 4: order against `sku`. A listing with none cannot be sold.
   for (const row of rows) if (row.sku) map.set(row.sku, row);
-  listingCache = { at: nowMs, rows: map };
   return map;
+});
+
+/** Kaissa's last synced catalogue, keyed by website SKU. Null in demo mode. */
+async function loadListings(): Promise<Map<string, ListingRow> | null> {
+  if (!isKaissaEnabled()) return null;
+  return listings.get();
 }
 
-/** Drop the memo so a sync that has just finished shows on the next render. */
+/** Drop the listing memo so a sync that has just finished shows on the next render. */
 export function resetListingCache(): void {
-  listingCache = null;
+  listings.reset();
+}
+
+/**
+ * Drop every module-level memo on this instance: after a catalogue sync, an
+ * admin edit to products or promotions, and between tests.
+ */
+export function resetCatalogueCaches(): void {
+  listings.reset();
+  popularity.reset();
 }
 
 function snapshotOf(row: ListingRow): ListingSnapshot {
@@ -469,7 +541,8 @@ function listingToTire(row: ListingRow): CatalogueTire | null {
     name: row.name,
     line: null,
     brandSlug: null,
-    brandName: row.brand,
+    // Kaissa's brand text, or "Unbranded" when the shop left it blank.
+    brandName: brandLabel(row.brand),
     brandHouse: false,
     category,
     blurb: null,
@@ -513,9 +586,12 @@ function withListing(tire: CatalogueTire, row: ListingRow): CatalogueTire {
   };
 }
 
-/** Every active tire, with its brand, its sales count and its shop-window badge. */
-export async function loadTires(): Promise<CatalogueTire[]> {
-  const [rows, sold, badges, listings] = await Promise.all([
+/**
+ * Every active tire, with its brand, its sales count and its shop-window badge.
+ * Once per request, however many components ask.
+ */
+export const loadTires = cache(async (): Promise<CatalogueTire[]> => {
+  const [rows, sold, badges, listingMap] = await Promise.all([
     db
       .select({
         product: products,
@@ -527,7 +603,7 @@ export async function loadTires(): Promise<CatalogueTire[]> {
       .leftJoin(brands, eq(products.brandId, brands.id))
       .where(and(eq(products.kind, "tire"), eq(products.active, true))),
     popularityBySku(),
-    loadLivePromotionBadges(),
+    liveBadges(),
     loadListings(),
   ]);
 
@@ -544,24 +620,24 @@ export async function loadTires(): Promise<CatalogueTire[]> {
     ),
   );
 
-  if (listings == null) return local;
+  if (listingMap == null) return local;
 
   const out: CatalogueTire[] = [];
   const seen = new Set<string>();
   for (const tire of local) {
-    const row = listings.get(tire.sku);
+    const row = listingMap.get(tire.sku);
     // Hard rule 3: `orderable` alone decides whether this is for sale.
     if (!row || !row.orderable) continue;
     out.push(withListing(tire, row));
     seen.add(tire.sku);
   }
-  for (const row of listings.values()) {
+  for (const row of listingMap.values()) {
     if (!row.orderable || seen.has(row.sku)) continue;
     const synthesised = listingToTire(row);
     if (synthesised) out.push(synthesised);
   }
   return out;
-}
+});
 
 /* ─────────────────────────────────────────────────────────────── facets ──── */
 
@@ -729,7 +805,8 @@ export type ProductDetail = CatalogueTire & {
   unit: string;
 };
 
-export async function loadTireBySku(sku: string): Promise<ProductDetail | null> {
+/** One tire's page data. Cached per request: metadata and the page body share one read. */
+export const loadTireBySku = cache(async (sku: string): Promise<ProductDetail | null> => {
   const [row] = await db
     .select({
       product: products,
@@ -743,9 +820,9 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
     .where(and(eq(products.sku, sku), eq(products.kind, "tire")))
     .limit(1);
 
-  const listings = await loadListings();
-  if (listings != null) {
-    const listing = listings.get(sku);
+  const listingMap = await loadListings();
+  if (listingMap != null) {
+    const listing = listingMap.get(sku);
     // In Kaissa mode the shop's system decides what has a page at all. A SKU it
     // does not list, or will not sell, is a 404 rather than a dead Add to cart.
     if (!listing || !listing.orderable) return null;
@@ -758,7 +835,7 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
 
   if (!row) return null;
 
-  const [sold, badges] = await Promise.all([popularityBySku(), loadLivePromotionBadges()]);
+  const [sold, badges] = await Promise.all([popularityBySku(), liveBadges()]);
 
   const subject = {
     sku: row.product.sku,
@@ -772,7 +849,7 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
     sold.get(row.product.sku) ?? 0,
     badges.badgeFor(subject),
   );
-  const ownListing = listings?.get(sku);
+  const ownListing = listingMap?.get(sku);
   const base = ownListing ? withListing(plain, ownListing) : plain;
 
   const siblingRows = row.product.line
@@ -791,9 +868,7 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
             eq(products.kind, "tire"),
             eq(products.active, true),
             eq(products.line, row.product.line),
-            row.product.brandId != null
-              ? eq(products.brandId, row.product.brandId)
-              : sql`1 = 1`,
+            row.product.brandId != null ? eq(products.brandId, row.product.brandId) : undefined,
           ),
         )
     : [];
@@ -807,10 +882,10 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
       .filter((sibling) => sibling.sizeCode != null)
       // The size switcher must not link to a page that 404s, so in Kaissa mode
       // it only offers sizes Kaissa will actually sell.
-      .filter((sibling) => listings == null || listings.get(sibling.sku)?.orderable === true)
+      .filter((sibling) => listingMap == null || listingMap.get(sibling.sku)?.orderable === true)
       .sort((a, b) => (a.rim ?? 0) - (b.rim ?? 0) || (a.width ?? 0) - (b.width ?? 0))
       .map((sibling) => {
-        const listing = listings?.get(sibling.sku);
+        const listing = listingMap?.get(sibling.sku);
         return {
           sku: sibling.sku,
           sizeCode: sibling.sizeCode as string,
@@ -819,7 +894,7 @@ export async function loadTireBySku(sku: string): Promise<ProductDetail | null> 
         };
       }),
   };
-}
+});
 
 /* ─────────────────────────────────────────────────────────────── services ── */
 
@@ -841,8 +916,9 @@ export type ServiceRow = {
   sellableOnline: boolean;
 };
 
-export async function loadServices(): Promise<ServiceRow[]> {
-  const [rows, listings] = await Promise.all([
+/** Every active service, priced for the web. Cached per request. */
+export const loadServices = cache(async (): Promise<ServiceRow[]> => {
+  const [rows, listingMap] = await Promise.all([
     db
       .select({
         id: products.id,
@@ -861,15 +937,15 @@ export async function loadServices(): Promise<ServiceRow[]> {
   ]);
 
   return rows.map((row) => {
-    const listing = listings?.get(row.sku);
+    const listing = listingMap?.get(row.sku);
     return {
       ...row,
       features: parseJsonArray<string>(row.features),
       priceCents: listing?.priceCents ?? row.priceCents,
-      sellableOnline: listings == null || listing?.orderable === true,
+      sellableOnline: listingMap == null || listing?.orderable === true,
     };
   });
-}
+});
 
 export async function loadServiceBySku(sku: string): Promise<ServiceRow | null> {
   const services = await loadServices();

@@ -8,11 +8,12 @@
  * is shareable and the back button works.
  */
 
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { cache } from "react";
 
 import { db, fitmentSizes, fitmentVehicles } from "@/db";
 
-import { loadTires, type CatalogueTire } from "./catalogue";
+import { loadTires, ttlMemo, type CatalogueTire } from "./catalogue";
 
 export type FitmentSizeEntry = {
   code: string;
@@ -30,14 +31,11 @@ export type FitmentEntry = {
   sizes: FitmentSizeEntry[];
 };
 
-let treeCache: { at: number; tree: FitmentEntry[] } | null = null;
 const TREE_TTL_MS = 60_000;
 
-/** Every vehicle with its sizes, newest year first. Cached: the table is static. */
-export async function loadFitmentTree(): Promise<FitmentEntry[]> {
-  const nowMs = Date.now();
-  if (treeCache && nowMs - treeCache.at < TREE_TTL_MS) return treeCache.tree;
-
+/* The table is static between deploys and seed runs, so a warm instance keeps
+   it for a minute; see catalogue.ts for why the memo holds a promise. */
+const tree = ttlMemo(TREE_TTL_MS, async (): Promise<FitmentEntry[]> => {
   const rows = await db
     .select({
       id: fitmentVehicles.id,
@@ -55,7 +53,10 @@ export async function loadFitmentTree(): Promise<FitmentEntry[]> {
       asc(fitmentVehicles.make),
       asc(fitmentVehicles.model),
       asc(fitmentVehicles.year),
-      asc(fitmentSizes.position),
+      // Said out loud: Postgres puts NULLs last in ascending order, SQLite put
+      // them first. A NULL here is a vehicle with no sizes at all, one row.
+      sql`${fitmentSizes.position} asc nulls last`,
+      asc(fitmentSizes.sizeCode),
     );
 
   const byVehicle = new Map<number, FitmentEntry>();
@@ -69,10 +70,15 @@ export async function loadFitmentTree(): Promise<FitmentEntry[]> {
       entry.sizes.push({ code: row.code, position: row.position ?? "all", oem: row.oem ?? true });
     }
   }
+  return [...byVehicle.values()];
+});
 
-  const tree = [...byVehicle.values()];
-  treeCache = { at: nowMs, tree };
-  return tree;
+/** Every vehicle with its sizes. Cached per request, and for a minute per instance. */
+export const loadFitmentTree = cache((): Promise<FitmentEntry[]> => tree.get());
+
+/** Forget the memo, for tests and after the fitment table is reloaded. */
+export function resetFitmentCache(): void {
+  tree.reset();
 }
 
 export type VehicleSelection = {
@@ -131,7 +137,7 @@ export async function tiresForSize(sizeCode: string): Promise<CatalogueTire[]> {
   return tires.filter((tire) => tire.sizeCode === sizeCode);
 }
 
-/** Which vehicles in the demo data run a given size. Shown under a size search. */
+/** Which vehicles in the fitment table run a given size. Shown under a size search. */
 export async function vehiclesForSize(sizeCode: string): Promise<FitmentEntry[]> {
   const rows = await db
     .select({ vehicleId: fitmentSizes.vehicleId })

@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import {
   BarRows,
   ChartFrame,
@@ -23,12 +25,11 @@ import {
   TickHead,
 } from "@/components/admin/Table";
 import { getReports } from "@/lib/admin/queries";
-import { FULFILMENT_LABELS } from "@/lib/admin/status";
+import { FULFILMENT_LABELS, formatStoredCents } from "@/lib/admin/status";
 import { formatMonthYear, startOfMonth } from "@/lib/admin/time";
 import { PROMOTION_TYPE_LABELS } from "@/lib/admin/describe";
-import type { PromotionType } from "@/db";
+import type { PromotionType } from "@/db/enums";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
 
 /**
  * Reports.
@@ -81,11 +82,8 @@ export default async function ReportsPage() {
     data.monthly[0],
   );
 
-  // SQLite's `sum()` over no rows is NULL, and two of the repeat-split counts
-  // are not coalesced in the query. Guard rather than print "NaN" at a demo.
-  const countOrZero = (value: number) => (Number.isFinite(value) ? value : 0);
-  const repeatCount = countOrZero(data.repeatSplit.repeatOrders);
-  const firstCount = countOrZero(data.repeatSplit.firstOrders);
+  const repeatCount = data.repeatSplit.repeatOrders;
+  const firstCount = data.repeatSplit.firstOrders;
   const repeatOrders = repeatCount + firstCount;
   const repeatShareBps =
     repeatOrders > 0 ? Math.round((repeatCount * 10_000) / repeatOrders) : 0;
@@ -104,6 +102,17 @@ export default async function ReportsPage() {
     (total, row) => total + row.valueCents,
     0,
   );
+  const tax = data.tax.reduce(
+    (total, month) => ({
+      orders: total.orders + month.orders,
+      netSalesCents: total.netSalesCents + month.netSalesCents,
+      ecoFeeCents: total.ecoFeeCents + month.ecoFeeCents,
+      taxCents: total.taxCents + month.taxCents,
+      grossCents: total.grossCents + month.grossCents,
+      refundedCents: total.refundedCents + month.refundedCents,
+    }),
+    { orders: 0, netSalesCents: 0, ecoFeeCents: 0, taxCents: 0, grossCents: 0, refundedCents: 0 },
+  );
 
   return (
     <>
@@ -118,18 +127,20 @@ export default async function ReportsPage() {
       <StatGrid columns={4} className="mb-s-5">
         <StatTile
           label="Revenue · 12 months"
-          value={formatCents(revenueCents)}
-          hint={`${orders} orders · busiest month ${busiestMonth.label}`}
+          value={formatStoredCents(revenueCents)}
+          hint={`${orders} paid orders · busiest month ${busiestMonth.label} · ${
+            data.awaitingPayment.orders
+          } awaiting payment (${formatStoredCents(data.awaitingPayment.valueCents)}), not counted`}
           accent
         />
         <StatTile
           label="Average order"
-          value={formatCents(averageOrderCents)}
+          value={formatStoredCents(averageOrderCents)}
           hint={`${formatBps(repeatShareBps, 0)} of orders came from a returning customer`}
         />
         <StatTile
           label="Discount written"
-          value={formatCents(discountCents)}
+          value={formatStoredCents(discountCents)}
           hint={`Across ${data.discountByPromotion.length} ${
             data.discountByPromotion.length === 1 ? "promotion" : "promotions"
           } that landed on an order`}
@@ -137,14 +148,14 @@ export default async function ReportsPage() {
         {isOwner && marginCents != null ? (
           <StatTile
             label="Margin on goods"
-            value={formatCents(marginCents)}
+            value={formatStoredCents(marginCents)}
             hint="Lines with a landed cost recorded — tires. Labour and storage carry no cost line."
           />
         ) : (
           <StatTile
             label="Renewals ahead"
             value={String(renewalsAhead)}
-            hint={`${formatCents(renewalValueCents)} of storage fees inside the next year`}
+            hint={`${formatStoredCents(renewalValueCents)} of storage fees inside the next year`}
           />
         )}
       </StatGrid>
@@ -153,14 +164,14 @@ export default async function ReportsPage() {
 
       <Section
         title="Revenue by month"
-        description="Order totals including HST, cancelled and refunded orders left out. A month with no bar is a month with no orders, not a gap in the data."
+        description="Money taken, by the month it was paid: order totals including HST, less refunds. Reservations not yet paid are left out until they are. A month with no bar is a month with no payments, not a gap in the data."
       >
         <ChartFrame
           title={`${data.monthly[0].label} → ${data.monthly[data.monthly.length - 1].label}`}
           legend={<Legend items={[{ label: "This month", tone: "torch" }, { label: "Closed months", tone: "steel" }]} />}
-          note={`${orders} orders over the window · ${formatCents(
+          note={`${orders} paid orders over the window · ${formatStoredCents(
             revenueCents,
-          )} · best month ${busiestMonth.label} at ${formatCents(busiestMonth.revenueCents)}`}
+          )} · best month ${busiestMonth.label} at ${formatStoredCents(busiestMonth.revenueCents)}`}
         >
           <ColumnChart
             labels={monthLabels}
@@ -231,21 +242,21 @@ export default async function ReportsPage() {
                     {month.orders === 0 ? "—" : month.orders}
                   </TD>
                   <MoneyTD muted={month.revenueCents === 0}>
-                    {month.revenueCents === 0 ? "—" : formatCents(month.revenueCents)}
+                    {month.revenueCents === 0 ? "—" : formatStoredCents(month.revenueCents)}
                   </MoneyTD>
                   <MoneyTD muted>
                     {month.orders === 0
                       ? "—"
-                      : formatCents(Math.round(month.revenueCents / month.orders))}
+                      : formatStoredCents(Math.round(month.revenueCents / month.orders))}
                   </MoneyTD>
                   <MoneyTD muted={month.discountCents === 0}>
-                    {month.discountCents === 0 ? "—" : `−${formatCents(month.discountCents)}`}
+                    {month.discountCents === 0 ? "—" : `−${formatStoredCents(month.discountCents)}`}
                   </MoneyTD>
                   {isOwner && (
                     <MoneyTD muted={(month.marginCents ?? 0) === 0}>
                       {month.marginCents == null || month.marginCents === 0
                         ? "—"
-                        : formatCents(month.marginCents)}
+                        : formatStoredCents(month.marginCents)}
                     </MoneyTD>
                   )}
                 </TR>
@@ -316,10 +327,10 @@ export default async function ReportsPage() {
                     <TD align="right" mono>
                       {row.qty}
                     </TD>
-                    <MoneyTD>{formatCents(row.revenueCents)}</MoneyTD>
+                    <MoneyTD>{formatStoredCents(row.revenueCents)}</MoneyTD>
                     {isOwner && (
                       <MoneyTD muted={row.marginCents == null}>
-                        {row.marginCents == null ? "no cost on file" : formatCents(row.marginCents)}
+                        {row.marginCents == null ? "no cost on file" : formatStoredCents(row.marginCents)}
                       </MoneyTD>
                     )}
                     {isOwner && (
@@ -346,7 +357,7 @@ export default async function ReportsPage() {
         description="Where the money actually comes from. Installation labour is a category of its own — it is sold as a line, not bundled into the tire price."
       >
         <ChartFrame
-          note={`${formatCents(categoryRevenueCents)} of line revenue across ${
+          note={`${formatStoredCents(categoryRevenueCents)} of line revenue across ${
             data.byCategory.length
           } categories.`}
         >
@@ -394,7 +405,7 @@ export default async function ReportsPage() {
                     <TD align="right" mono>
                       {row.qty}
                     </TD>
-                    <MoneyTD>{formatCents(row.revenueCents)}</MoneyTD>
+                    <MoneyTD>{formatStoredCents(row.revenueCents)}</MoneyTD>
                     <TD align="right" mono muted>
                       {brandRevenueCents === 0
                         ? "—"
@@ -414,11 +425,11 @@ export default async function ReportsPage() {
 
       <Section
         title="What the promotions cost"
-        description="Every discount that landed on an order that was not cancelled or refunded, over the whole trading history. The attributed revenue beside it is the total of the orders each promotion appeared on — those orders, not that promotion's share of them."
+        description="Every discount that landed on a paid order, over the whole trading history. The attributed revenue beside it is the total of the paid orders each promotion appeared on, less refunds — those orders, not that promotion's share of them."
       >
         <ChartFrame
           title="Given away, by promotion"
-          note={`${formatCents(givenAwayCents)} written off in total.`}
+          note={`${formatStoredCents(givenAwayCents)} written off in total.`}
         >
           {data.discountByPromotion.length === 0 ? (
             <p className="py-s-4 text-small text-steel">
@@ -483,11 +494,11 @@ export default async function ReportsPage() {
                     <TD align="right" mono>
                       {row.orders}
                     </TD>
-                    <MoneyTD>{`−${formatCents(row.givenAwayCents)}`}</MoneyTD>
+                    <MoneyTD>{`−${formatStoredCents(row.givenAwayCents)}`}</MoneyTD>
                     <MoneyTD muted>
                       {row.attributedRevenueCents === 0
                         ? "—"
-                        : formatCents(row.attributedRevenueCents)}
+                        : formatStoredCents(row.attributedRevenueCents)}
                     </MoneyTD>
                     <TD align="right" mono muted>
                       {row.attributedRevenueCents === 0
@@ -525,7 +536,7 @@ export default async function ReportsPage() {
           }
           note={`${renewalsAhead} live ${
             renewalsAhead === 1 ? "contract" : "contracts"
-          } run out inside this window, worth ${formatCents(
+          } run out inside this window, worth ${formatStoredCents(
             renewalValueCents,
           )} in season fees. The rest of each bar is a phone call somebody has to make.`}
         >
@@ -579,7 +590,7 @@ export default async function ReportsPage() {
                       : month.expiring - month.autoRenewing}
                   </TD>
                   <MoneyTD muted={month.valueCents === 0}>
-                    {month.valueCents === 0 ? "—" : formatCents(month.valueCents)}
+                    {month.valueCents === 0 ? "—" : formatStoredCents(month.valueCents)}
                   </MoneyTD>
                 </TR>
               ))}
@@ -641,6 +652,82 @@ export default async function ReportsPage() {
             />
           </ChartFrame>
         </div>
+      </Section>
+
+      {/* ───────────────────────────────────────────────────── tax summary ── */}
+
+      <Section
+        title="HST and eco fees by month"
+        description="For the books. Sales are dated by when they were paid, refunds by when they were recorded. Net sales are goods and services after discounts, before the tire recycling fee and HST. Refunds are shown as paid back, HST included: the refund record does not split the tax out."
+      >
+        <TableFrame>
+          <Table minWidth={960}>
+            <THead>
+              <tr>
+                <TickHead />
+                <TH>Month</TH>
+                <TH align="right">Orders paid</TH>
+                <TH align="right">Net sales</TH>
+                <TH align="right">Eco fees</TH>
+                <TH align="right">HST collected</TH>
+                <TH align="right">Charged</TH>
+                <TH align="right">Refunded</TH>
+              </tr>
+            </THead>
+            <TBody>
+              {data.tax.map((month) => (
+                <TR key={month.start}>
+                  <Tick />
+                  <TD mono>{month.label}</TD>
+                  <TD align="right" mono muted={month.orders === 0}>
+                    {month.orders === 0 ? "—" : month.orders}
+                  </TD>
+                  <MoneyTD muted={month.netSalesCents === 0}>{formatStoredCents(month.netSalesCents)}</MoneyTD>
+                  <MoneyTD muted={month.ecoFeeCents === 0}>{formatStoredCents(month.ecoFeeCents)}</MoneyTD>
+                  <MoneyTD muted={month.taxCents === 0}>{formatStoredCents(month.taxCents)}</MoneyTD>
+                  <MoneyTD muted={month.grossCents === 0}>{formatStoredCents(month.grossCents)}</MoneyTD>
+                  <MoneyTD muted={month.refundedCents === 0}>
+                    {month.refundedCents === 0
+                      ? "—"
+                      : `−${formatStoredCents(month.refundedCents)} · ${month.refunds}`}
+                  </MoneyTD>
+                </TR>
+              ))}
+              <TR>
+                <Tick />
+                <TD>Twelve months</TD>
+                <TD align="right" mono>
+                  {tax.orders}
+                </TD>
+                <MoneyTD>{formatStoredCents(tax.netSalesCents)}</MoneyTD>
+                <MoneyTD>{formatStoredCents(tax.ecoFeeCents)}</MoneyTD>
+                <MoneyTD>{formatStoredCents(tax.taxCents)}</MoneyTD>
+                <MoneyTD>{formatStoredCents(tax.grossCents)}</MoneyTD>
+                <MoneyTD>{tax.refundedCents === 0 ? "—" : `−${formatStoredCents(tax.refundedCents)}`}</MoneyTD>
+              </TR>
+            </TBody>
+          </Table>
+        </TableFrame>
+        {isOwner && (
+          <p className="mt-s-3 text-small text-steel">
+            The same figures, and the orders, lines, customers and storage contracts behind them,
+            download as CSV from{" "}
+            <Link
+              href="/admin/exports"
+              className="text-chrome underline-offset-4 hover:text-torch hover:underline"
+            >
+              exports
+            </Link>
+            . What the shop assistant has told customers is in{" "}
+            <Link
+              href="/admin/chat"
+              className="text-chrome underline-offset-4 hover:text-torch hover:underline"
+            >
+              chat transcripts
+            </Link>
+            .
+          </p>
+        )}
       </Section>
 
       <Footnote>

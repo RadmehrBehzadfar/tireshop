@@ -1,3 +1,4 @@
+import { demoKind } from "@/lib/platform/demo-mode";
 import "server-only";
 
 /**
@@ -11,6 +12,10 @@ import "server-only";
  * Kaissa is enabled only when BOTH the URL and the key are set. With either
  * missing, the website runs on its own demo catalogue exactly as before.
  */
+
+import { cronSecret, cronSecretProblems } from "@/lib/jobs/secret";
+
+export { CRON_SECRET_MIN_LENGTH, cronSecret } from "@/lib/jobs/secret";
 
 export type KaissaConnection = {
   /** Base URL, no trailing slash, ending in /functions/v1/storefront-api */
@@ -29,7 +34,13 @@ export type ShopSettings = {
   notifyEmail: string;
   /** The Kaissa website SKU of the mount-and-balance service, if the shop lists it. */
   installServiceSku: string | null;
-  /** Bearer secret the job runner must send to /api/jobs/kaissa/*. Null disables the endpoints. */
+  /**
+   * The bearer secret the scheduler sends to /api/cron/* (CRON_SECRET, the
+   * variable Vercel Cron reads), or null when it is unset or shorter than
+   * CRON_SECRET_MIN_LENGTH — in which case every scheduled job, the Kaissa
+   * ones included, answers 503 and does nothing. Only ever compared against;
+   * never render it.
+   */
   jobsSecret: string | null;
 };
 
@@ -41,6 +52,9 @@ function read(name: string): string | null {
 }
 
 export function kaissaConnection(): KaissaConnection | null {
+  /* A demo takes fake orders from strangers. It must never be able to reach
+     the shop's real till, so a demo has no Kaissa connection at all. */
+  if (demoKind()) return null;
   const url = read("KAISSA_STOREFRONT_URL");
   const key = read("KAISSA_STOREFRONT_KEY");
   if (!url || !key) return null;
@@ -64,9 +78,13 @@ export function shopSettings(): ShopSettings {
     taxRateBps: parseRateBps(read("SHOP_TAX_RATE"), 1300),
     taxShipping: read("SHOP_TAX_SHIPPING") === "true",
     backorderText: read("SHOP_BACKORDER_TEXT") ?? "Usually 2–3 business days",
-    notifyEmail: read("SHOP_NOTIFY_EMAIL") ?? "shop@fahrenheittire.ca",
+    /* No real default. The old one was a mailbox on a domain the business no
+       longer uses, which would have carried customers' names and phones to
+       whoever holds it next (P-004). `.invalid` can never deliver; production
+       refuses to boot without SHOP_NOTIFY_EMAIL (emailProblems). */
+    notifyEmail: read("SHOP_NOTIFY_EMAIL") ?? "shop-notifications@example.invalid",
     installServiceSku: read("SHOP_INSTALL_SERVICE_SKU"),
-    jobsSecret: read("KAISSA_JOBS_SECRET"),
+    jobsSecret: cronSecret(),
   };
 }
 
@@ -90,6 +108,13 @@ export function configProblems(): string[] {
     if (/^(NEXT_PUBLIC_|VITE_|PUBLIC_|NUXT_PUBLIC_).*KAISSA/i.test(name)) {
       problems.push(`${name} exposes a Kaissa setting to the browser. Rename it without the public prefix.`);
     }
+  }
+  // Kaissa's order retries, status reads and nightly sync only ever run from the scheduler.
+  if (url && key) problems.push(...cronSecretProblems());
+  if (read("KAISSA_JOBS_SECRET") != null) {
+    problems.push(
+      "KAISSA_JOBS_SECRET is no longer read. The scheduled jobs authenticate with CRON_SECRET; remove the old variable.",
+    );
   }
   const rate = read("SHOP_TAX_RATE");
   if (rate != null && parseRateBps(rate, -1) === -1) {

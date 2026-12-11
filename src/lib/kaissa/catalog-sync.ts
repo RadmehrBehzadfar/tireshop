@@ -28,20 +28,37 @@ import "server-only";
  * deleted: an order line, a storage contract or an appointment may still point
  * at it. Demo products with no Kaissa listing are left alone entirely — in
  * Kaissa mode the storefront simply does not show them.
+ *
+ * ── DELISTING IS THE DANGEROUS PART ─────────────────────────────────────────
+ * "Not seen in this pass" means "not on sale" only if the pass saw EVERYTHING.
+ * So a pass delists nothing unless it read the whole catalogue to its last
+ * page: a failed page, a cursor that never ends (TRUNCATED), running out of
+ * time (TIME_BUDGET) or a second run already in progress (ALREADY_RUNNING)
+ * all record a failure and leave every listing as it was (P-071). And a pass
+ * only delists rows last written BEFORE it started, so even two overlapping
+ * passes cannot take each other's products off sale (P-070); overlap is
+ * refused anyway, under a transaction-scoped advisory lock.
+ *
+ * Stock is Kaissa's number, mirrored. Every change the sync makes to
+ * products.stock is written to inventory_movements as a `sync` movement in
+ * the same transaction, so the ledger still sums to the column (P-084).
+ * ────────────────────────────────────────────────────────────────────────────
  */
 
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 
-import { db, schema } from "@/db";
+import { affected, db, schema, type Tx } from "@/db";
+import { JOBS } from "@/lib/jobs/schedule";
+import { log } from "@/lib/platform/log";
 
-import { fetchCatalogPage, KaissaError, logKaissaFailure } from "./client";
+import { fetchCatalogPage, KaissaError, logKaissaFailure, worstCaseCallMs } from "./client";
 import { isKaissaEnabled } from "./config";
 import { centsFromKaissa } from "./money";
 import { notifyKaissaAuthFailure } from "./notify";
 import type { Product } from "./types";
 import { KAISSA_LIMITS } from "./types";
 
-const { brands, kaissaListings, kaissaSyncRuns, products } = schema;
+const { brands, inventoryMovements, kaissaListings, kaissaSyncRuns, products } = schema;
 
 /** More pages than the shop could plausibly list; a guard against a cursor that never ends. */
 const MAX_PAGES = 500;
@@ -49,9 +66,45 @@ const MAX_PAGES = 500;
 const MAX_RESTARTS = 1;
 /** Background work, so longer waits than a shopper would sit through. */
 const DEFAULT_ATTEMPTS = 4;
+/**
+ * A `running` sync row older than this belongs to a run that was killed. It is
+ * marked failed at the start of the next run instead of reading "running"
+ * forever (P-024).
+ *
+ * It is the job's own time limit, taken from the schedule table so the two
+ * notions of "certainly dead" cannot drift apart. The platform kills the
+ * function maxDuration after it STARTED, and the sync row is written after
+ * that, so a row this old is always dead. The job lease (lib/jobs/run) frees
+ * the job a little later still (limit plus grace); a run let through by the
+ * lease therefore never finds a dead sync row that still reads as live.
+ *
+ * The converse — a row this old is never still ALIVE — is made true by the
+ * pass itself, not only by the platform's kill: the owner's "sync now" button
+ * runs inside an admin function whose limit this module does not set. Each
+ * page is fetched with only as many attempts as can finish before
+ * startedAt + SYNC_STALE_MS - PAGE_WRITE_MARGIN_MS (pageAttempts), and the
+ * pass stops at its deadline, so a live pass never outlives the stale mark.
+ */
+export const SYNC_STALE_MS = JOBS["kaissa-catalog-sync"].maxDurationSeconds * 1000;
+/** Time kept back for writing a page and finishing the run row. */
+const PAGE_WRITE_MARGIN_MS = 20_000;
+
+/**
+ * How many attempts the next page may use so that, if every one times out,
+ * the pass still ends before `hardStop`. Zero means not even one fits.
+ */
+export function pageAttempts(wanted: number, now: number, hardStop: number): number {
+  for (let n = wanted; n >= 1; n--) {
+    if (now + worstCaseCallMs(n) <= hardStop) return n;
+  }
+  return 0;
+}
+/** Serialises "is a sync running? then start one". Any constant; this names it. */
+const SYNC_LOCK = sql`hashtext('kaissa_catalog_sync')`;
 
 export type SyncCatalogResult = {
-  runId: number;
+  /** Null when the run was refused before it started (ALREADY_RUNNING). */
+  runId: number | null;
   status: "ok" | "failed";
   seen: number;
   upserted: number;
@@ -208,51 +261,101 @@ function text(value: unknown, max = 200): string | null {
    Writing one page
    ──────────────────────────────────────────────────────────────────────────*/
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type ExistingProduct = typeof products.$inferSelect;
 
-function brandIdFor(tx: Tx, name: string | null, now: number): number | null {
+/** Per page: what is already in products, and the brands already resolved. */
+type PageContext = {
+  runId: number;
+  now: number;
+  existing: Map<string, ExistingProduct>;
+  brandIds: Map<string, number | null>;
+};
+
+async function brandIdFor(tx: Tx, context: PageContext, name: string | null): Promise<number | null> {
   if (!name) return null;
   const slug = slugify(name);
   if (slug === "") return null;
+  if (context.brandIds.has(slug)) return context.brandIds.get(slug) ?? null;
 
-  const existing = tx.select({ id: brands.id }).from(brands).where(eq(brands.slug, slug)).get();
-  if (existing) return existing.id;
+  const [existing] = await tx.select({ id: brands.id }).from(brands).where(eq(brands.slug, slug)).limit(1);
+  if (existing) {
+    context.brandIds.set(slug, existing.id);
+    return existing.id;
+  }
 
-  const next = tx.select({ max: sql<number>`coalesce(max(${brands.sortOrder}), 0)` }).from(brands).get();
-  const created = tx
+  const [next] = await tx
+    .select({ max: sql<number>`coalesce(max(${brands.sortOrder}), 0)::int`.mapWith(Number) })
+    .from(brands);
+  const [created] = await tx
     .insert(brands)
     .values({
       slug,
       name: name.slice(0, 80),
       house: false,
       sortOrder: (next?.max ?? 0) + 1,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: context.now,
+      updatedAt: context.now,
     })
     .onConflictDoNothing({ target: brands.slug })
-    .returning({ id: brands.id })
-    .get();
-  if (created) return created.id;
-
-  return tx.select({ id: brands.id }).from(brands).where(eq(brands.slug, slug)).get()?.id ?? null;
+    .returning({ id: brands.id });
+  const id =
+    created?.id ??
+    (await tx.select({ id: brands.id }).from(brands).where(eq(brands.slug, slug)).limit(1))[0]?.id ??
+    null;
+  context.brandIds.set(slug, id);
+  return id;
 }
 
-function uniqueSlug(tx: Tx, base: string): string {
+async function uniqueSlug(tx: Tx, base: string): Promise<string> {
   const root = base === "" ? "kaissa-product" : base.slice(0, 90);
-  let candidate = root;
+  // One query for every candidate this could land on, rather than one per try.
+  const pattern = `${root.replace(/[\\%_]/g, "\\$&")}-%`;
+  const taken = new Set(
+    (
+      await tx
+        .select({ slug: products.slug })
+        .from(products)
+        .where(or(eq(products.slug, root), sql`${products.slug} like ${pattern}`))
+    ).map((row) => row.slug),
+  );
+  if (!taken.has(root)) return root;
   for (let n = 2; n < 200; n += 1) {
-    const clash = tx.select({ id: products.id }).from(products).where(eq(products.slug, candidate)).get();
-    if (!clash) return candidate;
-    candidate = `${root}-${n}`;
+    const candidate = `${root}-${n}`;
+    if (!taken.has(candidate)) return candidate;
   }
   // 200 products with the same name is not a real catalogue; make it unique and move on.
   return `${root}-${Date.now().toString(36)}`;
 }
 
+/** The ledger entry behind every stock number the sync writes (P-084). */
+async function recordStockSync(
+  tx: Tx,
+  context: PageContext,
+  product: { id: number; sku: string },
+  from: number,
+  to: number,
+): Promise<void> {
+  const delta = to - from;
+  if (delta === 0) return;
+  await tx.insert(inventoryMovements).values({
+    productId: product.id,
+    sku: product.sku,
+    delta,
+    reason: "sync",
+    balanceAfter: to,
+    reference: `kaissa-sync-${context.runId}`,
+    note: "On-hand count set from Kaissa's catalogue.",
+    occurredAt: context.now,
+    createdAt: context.now,
+    updatedAt: context.now,
+  });
+}
+
 /** One Kaissa product -> one listing row and one mirrored products row. */
-function writeProduct(tx: Tx, product: Product, runId: number, now: number): void {
+async function writeProduct(tx: Tx, context: PageContext, product: Product): Promise<void> {
   const sku = product.sku;
   if (typeof sku !== "string" || sku.trim() === "") return;
+  const { now, runId } = context;
 
   const isService = product.stocked === false;
   const category = isService ? serviceCategory(product) : tireCategory(product);
@@ -290,15 +393,18 @@ function writeProduct(tx: Tx, product: Product, runId: number, now: number): voi
   };
 
   /* ── the mirror: only what Kaissa is authoritative for ── */
-  const existing = tx.select().from(products).where(eq(products.sku, sku)).get();
-  const brandId = brandIdFor(tx, brandName, now);
+  const existing = context.existing.get(sku);
+  const brandId = await brandIdFor(tx, context, brandName);
+  let productId: number;
 
   if (!existing) {
     const slugBase = slugify(size ? `${name} ${size.sizeCode}` : name);
-    tx.insert(products)
+    const stock = isService ? 0 : (available ?? 0);
+    const [created] = await tx
+      .insert(products)
       .values({
         sku,
-        slug: uniqueSlug(tx, slugBase),
+        slug: await uniqueSlug(tx, slugBase),
         kind: isService ? "service" : "tire",
         name,
         brandId,
@@ -314,7 +420,7 @@ function writeProduct(tx: Tx, product: Product, runId: number, now: number): voi
         sizeCode: size?.sizeCode ?? text(product.tire_size, 40),
         loadIndex: text(product.load_index, 12),
         speedRating: text(product.speed_rating, 8),
-        stock: isService ? 0 : (available ?? 0),
+        stock,
         active: true,
         externalRef: listing.kaissaProductId,
         syncedAt: now,
@@ -322,12 +428,15 @@ function writeProduct(tx: Tx, product: Product, runId: number, now: number): voi
         createdAt: now,
         updatedAt: now,
       })
-      .run();
+      .returning();
+    productId = created.id;
+    context.existing.set(sku, created);
+    if (!isService) await recordStockSync(tx, context, { id: productId, sku }, 0, stock);
   } else {
-    const patch: Record<string, unknown> = {
+    productId = existing.id;
+    const patch: Partial<typeof products.$inferInsert> = {
       kind: isService ? "service" : "tire",
       name,
-      brandId,
       category,
       unit: unitFor(product),
       loadIndex: text(product.load_index, 12) ?? existing.loadIndex,
@@ -337,6 +446,8 @@ function writeProduct(tx: Tx, product: Product, runId: number, now: number): voi
       syncState: "synced",
       updatedAt: now,
     };
+    // A blank brand in Kaissa never erases a brand someone curated here (P-069).
+    if (brandId !== null) patch.brandId = brandId;
     if (priceCents !== null && priceCents >= 0) patch.priceCents = priceCents;
     if (size) {
       patch.width = size.width;
@@ -346,42 +457,114 @@ function writeProduct(tx: Tx, product: Product, runId: number, now: number): voi
     }
     // Website enrichment, chosen by a person: set it only if nobody has.
     if (!isService && existing.treadPattern == null) patch.treadPattern = treadPatternFor(category);
-    if (!isService && available !== null) patch.stock = available;
+    const restock = !isService && available !== null && available !== existing.stock;
+    if (restock) patch.stock = available;
 
-    tx.update(products).set(patch).where(eq(products.id, existing.id)).run();
+    const [updated] = await tx.update(products).set(patch).where(eq(products.id, existing.id)).returning();
+    if (updated) context.existing.set(sku, updated);
+    if (restock) await recordStockSync(tx, context, { id: productId, sku }, existing.stock, available);
   }
 
-  const productId = tx.select({ id: products.id }).from(products).where(eq(products.sku, sku)).get()?.id ?? null;
-
-  tx.insert(kaissaListings)
+  await tx
+    .insert(kaissaListings)
     .values({ ...listing, productId, createdAt: now })
-    .onConflictDoUpdate({ target: kaissaListings.sku, set: { ...listing, productId } })
-    .run();
+    .onConflictDoUpdate({ target: kaissaListings.sku, set: { ...listing, productId } });
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
    The run
    ──────────────────────────────────────────────────────────────────────────*/
 
+/** A failure the pass decided on itself, rather than one Kaissa reported. */
+class SyncStop extends Error {
+  readonly code: "TRUNCATED" | "TIME_BUDGET";
+  readonly userMessage: string;
+
+  constructor(code: "TRUNCATED" | "TIME_BUDGET", userMessage: string) {
+    super(code);
+    this.name = "SyncStop";
+    this.code = code;
+    this.userMessage = userMessage;
+  }
+}
+
 /**
- * Reads the whole catalogue and mirrors it. Never throws: a failure is
- * recorded on the run row and returned, because this is called from a job
- * endpoint that has to answer either way.
+ * Starts a run, or refuses because one is live. Under a transaction-scoped
+ * advisory lock, so two starters cannot both see "nothing running" — the
+ * lock is released with the transaction, which is what makes it safe behind
+ * Supabase's transaction pooler (a session lock would stay on a backend the
+ * next statement may never reach).
  */
-export async function syncCatalog(opts: { attempts?: number } = {}): Promise<SyncCatalogResult> {
+async function startRun(startedAt: number): Promise<number | null> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${SYNC_LOCK})`);
+
+    // A run killed mid-flight leaves `running` behind; say what happened to it.
+    await tx
+      .update(kaissaSyncRuns)
+      .set({
+        status: "failed",
+        finishedAt: startedAt,
+        errorCode: "INTERRUPTED",
+        message: "The run stopped without finishing (timed out or the server restarted). Nothing was delisted.",
+        updatedAt: startedAt,
+      })
+      .where(and(eq(kaissaSyncRuns.status, "running"), lt(kaissaSyncRuns.startedAt, startedAt - SYNC_STALE_MS)));
+
+    const [live] = await tx
+      .select({ id: kaissaSyncRuns.id })
+      .from(kaissaSyncRuns)
+      .where(eq(kaissaSyncRuns.status, "running"))
+      .limit(1);
+    if (live) return null;
+
+    const [run] = await tx
+      .insert(kaissaSyncRuns)
+      .values({ kind: "catalog_full", startedAt, status: "running", createdAt: startedAt, updatedAt: startedAt })
+      .returning({ id: kaissaSyncRuns.id });
+    return run.id;
+  });
+}
+
+/**
+ * Reads the whole catalogue and mirrors it. Never throws for a Kaissa failure:
+ * it is recorded on the run row and returned, because this is called from a
+ * job that has to answer either way.
+ *
+ * `deadline` (wall-clock ms) ends the pass as a failure before the function
+ * limit does, so the run row says TIME_BUDGET instead of `running` forever.
+ * `maxPages` is a test seam for the never-ending-cursor guard.
+ */
+export async function syncCatalog(
+  opts: { attempts?: number; deadline?: number; maxPages?: number } = {},
+): Promise<SyncCatalogResult> {
   const attempts = typeof opts.attempts === "number" && opts.attempts > 0 ? Math.floor(opts.attempts) : DEFAULT_ATTEMPTS;
+  const maxPages = typeof opts.maxPages === "number" && opts.maxPages > 0 ? Math.floor(opts.maxPages) : MAX_PAGES;
+  const deadline = opts.deadline ?? Number.POSITIVE_INFINITY;
   const startedAt = Date.now();
 
-  const run = db
-    .insert(kaissaSyncRuns)
-    .values({ kind: "catalog_full", startedAt, status: "running", createdAt: startedAt, updatedAt: startedAt })
-    .returning({ id: kaissaSyncRuns.id })
-    .get();
-  const runId = run.id;
+  const runId = await startRun(startedAt);
+  if (runId === null) {
+    log.warn("kaissa.catalog_sync_refused", { reason: "already_running" });
+    return {
+      runId: null,
+      status: "failed",
+      seen: 0,
+      upserted: 0,
+      deactivated: 0,
+      errorCode: "ALREADY_RUNNING",
+      requestId: null,
+    };
+  }
 
-  const finish = (result: Omit<SyncCatalogResult, "runId">, pages: number, message: string | null) => {
+  const finish = async (
+    result: Omit<SyncCatalogResult, "runId">,
+    pages: number,
+    message: string | null,
+  ): Promise<SyncCatalogResult> => {
     const now = Date.now();
-    db.update(kaissaSyncRuns)
+    await db
+      .update(kaissaSyncRuns)
       .set({
         finishedAt: now,
         status: result.status,
@@ -394,8 +577,7 @@ export async function syncCatalog(opts: { attempts?: number } = {}): Promise<Syn
         message,
         updatedAt: now,
       })
-      .where(eq(kaissaSyncRuns.id, runId))
-      .run();
+      .where(eq(kaissaSyncRuns.id, runId));
     return { runId, ...result };
   };
 
@@ -415,9 +597,21 @@ export async function syncCatalog(opts: { attempts?: number } = {}): Promise<Syn
 
   try {
     for (;;) {
+      if (Date.now() >= deadline) {
+        throw new SyncStop("TIME_BUDGET", "The sync ran out of time before reading the whole catalogue.");
+      }
+      if (pages >= maxPages) {
+        throw new SyncStop("TRUNCATED", `The catalogue did not end within ${maxPages} pages.`);
+      }
+
+      const affordable = pageAttempts(attempts, Date.now(), startedAt + SYNC_STALE_MS - PAGE_WRITE_MARGIN_MS);
+      if (affordable === 0) {
+        throw new SyncStop("TIME_BUDGET", "The sync ran out of time before reading the whole catalogue.");
+      }
+
       let page;
       try {
-        page = await fetchCatalogPage({ limit: KAISSA_LIMITS.catalogPageMax, cursor }, attempts);
+        page = await fetchCatalogPage({ limit: KAISSA_LIMITS.catalogPageMax, cursor }, affordable);
       } catch (err) {
         // A cursor Kaissa will not accept is recoverable exactly once: start the listing again.
         if (
@@ -440,9 +634,16 @@ export async function syncCatalog(opts: { attempts?: number } = {}): Promise<Syn
         (product): product is Product => typeof product?.sku === "string" && product.sku.trim() !== "",
       );
       const now = Date.now();
-      db.transaction((tx) => {
-        for (const product of batch) writeProduct(tx, product, runId, now);
-      });
+      if (batch.length > 0) {
+        await db.transaction(async (tx) => {
+          const skus = [...new Set(batch.map((product) => product.sku as string))];
+          const existing = new Map(
+            (await tx.select().from(products).where(inArray(products.sku, skus))).map((row) => [row.sku, row]),
+          );
+          const context: PageContext = { runId, now, existing, brandIds: new Map() };
+          for (const product of batch) await writeProduct(tx, context, product);
+        });
+      }
       for (const product of batch) {
         seen.add(product.sku as string);
         upserted += 1;
@@ -450,14 +651,24 @@ export async function syncCatalog(opts: { attempts?: number } = {}): Promise<Syn
 
       if (!page.page?.has_more) break;
       cursor = page.page.next_cursor;
-      if (!cursor || pages >= MAX_PAGES) break;
+      // The client refuses this shape already; if it ever slips through, it is
+      // a pass that cannot finish, not the end of the catalogue.
+      if (!cursor) throw new SyncStop("TRUNCATED", "Kaissa said there were more pages but gave no cursor.");
     }
   } catch (err) {
-    logKaissaFailure(err, "catalogue sync");
     const failure =
-      err instanceof KaissaError
-        ? { code: err.code, status: err.status, requestId: err.requestId, message: err.userMessage }
-        : { code: "UNKNOWN", status: 0, requestId: null, message: "The catalogue sync failed." };
+      err instanceof SyncStop
+        ? { code: err.code, status: 0, requestId: null, message: err.userMessage }
+        : err instanceof KaissaError
+          ? { code: err.code, status: err.status, requestId: err.requestId, message: err.userMessage }
+          : { code: "UNKNOWN", status: 0, requestId: null, message: "The catalogue sync failed." };
+    if (err instanceof SyncStop) {
+      log.error("kaissa.catalog_sync_stopped", undefined, { runId, code: err.code, pages });
+    } else if (err instanceof KaissaError) {
+      logKaissaFailure(err, "catalogue sync");
+    } else {
+      log.error("kaissa.catalog_sync_failed", err, { runId, pages });
+    }
     /* A key Kaissa will not accept stops the whole shop selling, and nobody is
        watching a scheduled job, so the developer is told (section 5). The
        notifier dedupes by the hour, and never throws. */
@@ -484,20 +695,25 @@ export async function syncCatalog(opts: { attempts?: number } = {}): Promise<Syn
     );
   }
 
+  /* The whole catalogue was read. Anything still orderable that this pass did
+     not write is gone from the web channel — but only rows last written
+     BEFORE this pass began: a row a concurrent pass wrote after we started is
+     that pass's evidence, not ours to overrule (P-070). */
   const now = Date.now();
-  const deactivated = db
+  const deactivated = await db
     .update(kaissaListings)
     .set({ orderable: false, updatedAt: now })
     .where(
       and(
         eq(kaissaListings.orderable, true),
         or(isNull(kaissaListings.syncRunId), ne(kaissaListings.syncRunId, runId)),
+        or(isNull(kaissaListings.syncedAt), lt(kaissaListings.syncedAt, startedAt)),
       ),
     )
-    .run().changes;
+    .returning({ sku: kaissaListings.sku });
 
   return finish(
-    { status: "ok", seen: seen.size, upserted, deactivated, errorCode: null, requestId: null },
+    { status: "ok", seen: seen.size, upserted, deactivated: affected(deactivated), errorCode: null, requestId: null },
     pages,
     null,
   );
@@ -509,15 +725,14 @@ export async function lastCatalogSync(): Promise<{
   status: string | null;
   seen: number;
 } | null> {
-  const row = db
+  const [row] = await db
     .select({
       finishedAt: kaissaSyncRuns.finishedAt,
       status: kaissaSyncRuns.status,
       seen: kaissaSyncRuns.productsSeen,
     })
     .from(kaissaSyncRuns)
-    .orderBy(sql`${kaissaSyncRuns.startedAt} desc, ${kaissaSyncRuns.id} desc`)
-    .limit(1)
-    .get();
+    .orderBy(desc(kaissaSyncRuns.startedAt), desc(kaissaSyncRuns.id))
+    .limit(1);
   return row ?? null;
 }

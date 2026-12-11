@@ -1,0 +1,40 @@
+# Local Postgres for development: the same major version and extensions as
+# the Supabase project production runs on.
+#
+#   docker compose up -d db
+#   DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres   (in .env.local)
+#   npm run db:migrate && npm run db:seed
+#
+# Bound to 127.0.0.1 only: this database has a published password and must not
+# be reachable from the network. Port 55432 so it cannot collide with a
+# Postgres already installed on 5432, or with the Supabase CLI's own stack.
+#
+# The image is Supabase's own Postgres build (it carries the roles and
+# extensions a Supabase project has, so a migration that works here works
+# there). Without it, a plain `postgres:17` is a close stand-in: change the
+# image line below, nothing else. The app itself needs nothing
+# Supabase-specific.
+#
+# Data lives in the named volume and survives `docker compose down`;
+# `docker compose down -v` deletes it.
+
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.6.1.147
+    # image: postgres:17
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - tireshop-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  tireshop-pg:

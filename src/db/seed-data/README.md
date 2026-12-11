@@ -1,6 +1,6 @@
 # Seed data
 
-Demo catalogue for Fahrenheit Tire. Five JSON files, hand-authored, consumed by
+Demo catalogue for BandB. Five JSON files, hand-authored, consumed by
 the drizzle seed script. Every file is a plain top-level array.
 
 | File | Type | Rows |
@@ -13,7 +13,7 @@ the drizzle seed script. Every file is a plain top-level array.
 
 **Every brand in here is fictional.** No real manufacturer name, mark or
 patented technology name appears anywhere in this directory — that is a hard
-brand rule, not a preference. `Torch` is the Fahrenheit house line and is the
+brand rule, not a preference. `Torch` is the BandB house line and is the
 only entry with `house: true`.
 
 ---
@@ -24,8 +24,8 @@ Every account uses the password **`demo1234`**.
 
 | Email | Name | Role | City |
 |---|---|---|---|
-| `owner@fahrenheittire.ca` | Sal Vitale | `owner` | Markham |
-| `staff@fahrenheittire.ca` | Priya Raman | `staff` | Markham |
+| `owner@bandbtire.ca` | Sal Vitale | `owner` | Markham |
+| `staff@bandbtire.ca` | Priya Raman | `staff` | Markham |
 | `amara.osei@example.ca` | Amara Osei | `customer` | Scarborough |
 | `dmytro.kovalenko@example.ca` | Dmytro Kovalenko | `customer` | Richmond Hill |
 | `jenn.tremblay@example.ca` | Jenn Tremblay | `customer` | North York |

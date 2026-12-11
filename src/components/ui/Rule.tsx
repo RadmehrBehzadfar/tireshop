@@ -70,6 +70,7 @@ export const Rule = React.forwardRef<HTMLDivElement, RuleProps>(function Rule(
         "shrink-0",
         FILL[kind],
         size == null && (isHorizontal ? "w-full" : "h-full self-stretch"),
+        isAccent && isHorizontal && "rule-draw",
         className,
       )}
       style={{ ...axis, ...style }}

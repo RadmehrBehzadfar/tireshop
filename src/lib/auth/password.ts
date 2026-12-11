@@ -1,9 +1,10 @@
 /**
- * Password hashing for Fahrenheit Tire.
+ * Password hashing for BandB.
  *
  * ┌──────────────────────────────────────────────────────────────────────────┐
  * │ THESE PARAMETERS ARE NOT A PREFERENCE.                                   │
- * │ scripts/seed.mjs hashes every demo account with exactly                  │
+ * │ src/db/seed/index.ts hashes every seeded account with this module, and   │
+ * │ existing rows were hashed with exactly                                   │
  * │                                                                          │
  * │     salt = crypto.randomBytes(16)                                        │
  * │     hash = crypto.scryptSync(password, salt, 64)   // Node defaults:     │
@@ -21,15 +22,17 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
-/** Bytes of random salt. Matches scripts/seed.mjs. */
+/** Bytes of random salt. Every stored credential depends on it. */
 export const SALT_BYTES = 16;
-/** Bytes of derived key. Matches scripts/seed.mjs. */
+/** Bytes of derived key. Every stored credential depends on it. */
 export const KEY_BYTES = 64;
 
-/** Shortest password `registerAction` will accept. The demo password is 8. */
-export const MIN_PASSWORD_LENGTH = 8;
-/** Longest accepted, so a megabyte of input cannot pin a core inside scrypt. */
-export const MAX_PASSWORD_LENGTH = 200;
+/* The length bounds live in ./password-rules so the sign-up and reset FORMS
+   can state them: this module imports node:crypto and is therefore server-only,
+   and a client component cannot reach it. Re-exported here so every existing
+   call site keeps working. */
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password-rules";
+export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH };
 
 export type StoredCredential = {
   passwordHash: string;

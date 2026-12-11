@@ -1,9 +1,10 @@
 /**
  * src/lib/kaissa/order-sync.ts — every row of the spec's section 6.4 table.
  *
- * Nothing here touches the network or the real database: Kaissa is an injected
- * fetch (setKaissaFetchForTests) and the database is a scratch SQLite file
- * built from the project's own DDL, thrown away at the end.
+ * Nothing here touches the network or a real database: Kaissa is an injected
+ * fetch (setKaissaFetchForTests) and the database is the shared Postgres
+ * harness (src/test) — the real migrated schema in memory, emptied before
+ * every test.
  *
  * What these tests are really guarding:
  *   - a payment is captured only after a 201 or a 200 replay, never otherwise;
@@ -13,38 +14,36 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 
-import "./setup.mjs";
+import "../../../test/setup.mjs";
+import { rowOf as tableRow, rowsOf, setupTestDatabase } from "../../../test/index.mjs";
 
-/* ── a scratch database, before anything imports @/db ────────────────────── */
+/* ── the shared Postgres harness, and the environment Kaissa mode reads ──── */
 
-const SCRATCH = mkdtempSync(path.join(tmpdir(), "fh-order-sync-"));
-const DB_FILE = path.join(SCRATCH, "test.db");
-process.env.DATABASE_PATH = DB_FILE;
+process.env.SALES_MODE = "kaissa";
 process.env.KAISSA_STOREFRONT_URL = "http://127.0.0.1:54321/functions/v1/storefront-api";
 process.env.KAISSA_STOREFRONT_KEY = "test-key-all-scopes";
 process.env.SHOP_NOTIFY_EMAIL = "shop@example.test";
+/* These tests are about card holds: authorise, then capture or void. The
+   launch provider (pay in store) places none, so the card stand-in is chosen
+   explicitly — it is refused in production, never here. */
+process.env.PAYMENT_PROVIDER = "simulated";
 
-const REPO = new URL("../../../../", import.meta.url);
-const { openDatabase, applySchema } = await import(new URL("scripts/db-reset.mjs", REPO).href);
-{
-  const database = openDatabase(DB_FILE);
-  applySchema(database);
-  database.close();
-}
+setupTestDatabase();
 
 const { eq } = await import("drizzle-orm");
-const { db, sqlite, schema } = await import("@/db");
+const { db, kaissaOrders, orders, payments, emailOutbox } = await import("@/db");
 const { setKaissaFetchForTests, setKaissaSleepForTests } = await import("@/lib/kaissa/client");
 const { paymentProvider } = await import("@/lib/payments");
-const { submitKaissaOrder, retryPendingOrders, refreshOrderStatus, refreshOrderStatuses, DELAY_ESCALATION_MS } =
-  await import("@/lib/kaissa/order-sync");
-
-const { kaissaOrders, orders, payments, emailOutbox } = schema;
+const {
+  submitKaissaOrder,
+  retryPendingOrders,
+  refreshOrderStatus,
+  refreshOrderStatuses,
+  DELAY_ESCALATION_MS,
+  AUTHORISATION_STALE_MS,
+} = await import("@/lib/kaissa/order-sync");
 
 /* ── Kaissa, faked ───────────────────────────────────────────────────────── */
 
@@ -77,7 +76,7 @@ function orderPayload({ status = "received", number = "OC-WEB-web-FH-TEST-1", ex
     grand_total: 1023.6,
     channel_reported_total: 1023.6,
     customer_name: "Sarah Brown",
-    customer_email: "sarah@example.ca",
+    customer_email: "sarah@example.test",
     placed_at: "2026-09-12T14:05:00.000Z",
     accepted_at: null,
     fulfilled_at: null,
@@ -146,14 +145,11 @@ before(() => {
 after(() => {
   setKaissaFetchForTests(null);
   setKaissaSleepForTests(null);
-  sqlite.close();
-  rmSync(SCRATCH, { recursive: true, force: true });
 });
 
 beforeEach(() => {
   sent = [];
   replies = [];
-  sqlite.exec("DELETE FROM email_outbox; DELETE FROM kaissa_orders; DELETE FROM payments; DELETE FROM orders;");
 });
 
 /* ── fixtures ────────────────────────────────────────────────────────────── */
@@ -161,7 +157,7 @@ beforeEach(() => {
 const REQUEST_BODY = {
   external_order_id: "web-FH-TEST-1",
   placed_at: "2026-09-12T14:05:00.000Z",
-  customer: { name: "Sarah Brown", email: "sarah@example.ca" },
+  customer: { name: "Sarah Brown", email: "sarah@example.test" },
   lines: [{ sku: "TRC-W1-2256517", quantity: 4, unit_price: 226.46, description: "Tuesday 15 Sep, 09:00" }],
   shipping_total: 0,
   tax_total: 117.76,
@@ -177,13 +173,17 @@ async function seed({
   firstAttemptAt = null,
   withPayment = true,
   body = REQUEST_BODY,
+  // Past the retry job's fresh-row grace by default: a row checkout has just
+  // written is checkout's to send, and the job leaves it alone (see the
+  // "single send" tests below, which seed fresh rows on purpose).
+  rowAgeMs = 5 * 60_000,
 } = {}) {
   const now = Date.now();
-  const order = db
+  const [order] = await db
     .insert(orders)
     .values({
       reference,
-      email: "sarah@example.ca",
+      email: "sarah@example.test",
       name: "Sarah Brown",
       phone: "416-555-0134",
       status,
@@ -195,19 +195,18 @@ async function seed({
       createdAt: now,
       updatedAt: now,
     })
-    .returning({ id: orders.id })
-    .get();
+    .returning({ id: orders.id });
 
   const payment = withPayment
     ? await paymentProvider().authorize({
         amountCents: 102360,
         orderId: order.id,
         orderReference: reference,
-        customerEmail: "sarah@example.ca",
+        customerEmail: "sarah@example.test",
       })
     : null;
 
-  const row = db
+  const [row] = await db
     .insert(kaissaOrders)
     .values({
       orderId: order.id,
@@ -218,29 +217,28 @@ async function seed({
       nextAttemptAt,
       firstAttemptAt,
       paymentId: payment?.paymentId ?? null,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: now - rowAgeMs,
+      updatedAt: now - rowAgeMs,
     })
-    .returning({ id: kaissaOrders.id })
-    .get();
+    .returning({ id: kaissaOrders.id });
 
   return { orderId: order.id, rowId: row.id, paymentId: payment?.paymentId ?? null };
 }
 
-const rowOf = (id) => db.select().from(kaissaOrders).where(eq(kaissaOrders.id, id)).get();
-const paymentOf = (id) => db.select().from(payments).where(eq(payments.id, id)).get();
-const orderOf = (id) => db.select().from(orders).where(eq(orders.id, id)).get();
-const outbox = () => db.select().from(emailOutbox).all();
-const outboxOf = (kind) => outbox().filter((email) => email.kind === kind);
-const toCustomer = () => outbox().filter((email) => email.toAddress === "sarah@example.ca");
-const toShop = () => outbox().filter((email) => email.toAddress === "shop@example.test");
+const rowOf = (id) => tableRow(kaissaOrders, id);
+const paymentOf = (id) => tableRow(payments, id);
+const orderOf = (id) => tableRow(orders, id);
+const outbox = () => rowsOf(emailOutbox);
+const outboxOf = async (kind) => (await outbox()).filter((email) => email.kind === kind);
+const toCustomer = async () => (await outbox()).filter((email) => email.toAddress === "sarah@example.test");
+const toShop = async () => (await outbox()).filter((email) => email.toAddress === "shop@example.test");
 
 /** Backdates the last status check, standing in for time passing between reads. */
-function agedStatusCheck(rowId, ms) {
-  db.update(kaissaOrders)
+async function agedStatusCheck(rowId, ms) {
+  await db
+    .update(kaissaOrders)
     .set({ statusCheckedAt: Date.now() - ms })
-    .where(eq(kaissaOrders.id, rowId))
-    .run();
+    .where(eq(kaissaOrders.id, rowId));
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -259,7 +257,7 @@ test("201 captures the payment, marks the order sent and keeps Kaissa's order nu
   assert.equal(outcome.replay, false);
   assert.equal(outcome.errorExceptions, 0);
 
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.state, "sent");
   assert.equal(row.kaissaOrderNumber, "OC-WEB-web-FH-TEST-1");
   assert.equal(row.kaissaOrderId, "kaissa-order-1");
@@ -268,12 +266,172 @@ test("201 captures the payment, marks the order sent and keeps Kaissa's order nu
   assert.equal(row.nextAttemptAt, null);
   assert.equal(row.lastErrorCode, null);
 
-  assert.equal(paymentOf(paymentId).state, "captured");
-  const order = orderOf(orderId);
+  assert.equal((await paymentOf(paymentId)).state, "captured");
+  const order = await orderOf(orderId);
   assert.equal(order.status, "paid", "the money was taken, so the website's order is paid");
+  assert.equal(order.paymentStatus, "paid");
+  assert.ok(order.paidAt > 0);
   assert.equal(order.externalRef, "kaissa-order-1");
   assert.equal(order.syncState, "synced");
-  assert.equal(outbox().length, 0, "a clean order emails nobody");
+
+  /* Was "a clean order emails nobody": nothing ever sent the customer their
+     written copy of the order (CPA s.39). Now exactly one email goes, the
+     confirmation, to the customer — and nothing to the shop. */
+  const emails = await outbox();
+  assert.equal(emails.length, 1, "a clean order emails only its confirmation");
+  assert.equal(emails[0].kind, "order_confirmation");
+  assert.equal(emails[0].toAddress, "sarah@example.test");
+  assert.equal(emails[0].orderId, orderId);
+  assert.match(emails[0].bodyText, /Sarah Brown/, "the written copy names the customer in full");
+  assert.match(emails[0].bodyText, /FH-TEST-1/);
+});
+
+test("a confirmation is queued once, however many paths confirm the order", async () => {
+  const { rowId } = await seed();
+  replies = [created()];
+  await submitKaissaOrder(rowId, { attempts: 2 });
+  // A stray second worker replays it: Kaissa answers 200, the order is confirmed again.
+  await reopen(rowId, 1);
+  replies = [replayed()];
+  assert.equal((await submitKaissaOrder(rowId, { attempts: 2 })).kind, "confirmed");
+  assert.equal((await outboxOf("order_confirmation")).length, 1);
+});
+
+test("P-018: a row with no payment is never posted, captured or marked paid", async () => {
+  const { rowId, orderId } = await seed({ withPayment: false });
+  replies = [created()];
+
+  const outcome = await submitKaissaOrder(rowId, { attempts: 2 });
+
+  assert.equal(outcome.kind, "held");
+  assert.equal(outcome.code, "PAYMENT_NOT_READY");
+  assert.equal(sent.length, 0, "nothing reaches Kaissa before its payment exists");
+  const row = await rowOf(rowId);
+  assert.equal(row.state, "pending");
+  assert.equal(row.attempts, 0);
+  const order = await orderOf(orderId);
+  assert.equal(order.status, "pending");
+  assert.equal(order.paidAt, null);
+
+  // The retry job does not pick it up either: it is checkout's, mid-authorisation.
+  const report = await retryPendingOrders({ now: Date.now() });
+  assert.equal(report.attempted, 0);
+  assert.equal(sent.length, 0);
+});
+
+test("P-018: a checkout that died before recording its payment is swept after 15 minutes", async () => {
+  const { rowId, orderId } = await seed({ withPayment: false });
+  // The dead checkout did place a hold, but never wrote it onto the row.
+  const hold = await paymentProvider().authorize({
+    amountCents: 102360,
+    orderId,
+    orderReference: "FH-TEST-1",
+    customerEmail: "sarah@example.test",
+  });
+
+  // Fresh: left alone.
+  let report = await retryPendingOrders({ now: Date.now() });
+  assert.equal(report.abandonedIncomplete, 0);
+  assert.equal((await rowOf(rowId)).state, "pending");
+
+  report = await retryPendingOrders({ now: Date.now() + AUTHORISATION_STALE_MS + 60_000 });
+  assert.equal(report.abandonedIncomplete, 1);
+  assert.equal(sent.length, 0);
+  const row = await rowOf(rowId);
+  assert.equal(row.state, "abandoned");
+  assert.equal(row.lastErrorCode, "AUTHORISATION_INCOMPLETE");
+  assert.equal((await paymentOf(hold.paymentId)).state, "voided", "the orphaned hold is released");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await toCustomer()).length, 0, "the customer saw the error at checkout; no email");
+  assert.equal((await toShop()).filter((email) => email.kind === "integration_alert").length, 1);
+});
+
+test("P-018: a pay-in-store reservation is never sent to Kaissa; the shop is told once", async () => {
+  const { rowId, orderId } = await seed({ withPayment: false });
+  await db.update(orders).set({ paymentMethod: "pay_in_store" }).where(eq(orders.id, orderId));
+  replies = [created()];
+
+  const outcome = await submitKaissaOrder(rowId, { attempts: 2 });
+  assert.equal(outcome.kind, "held");
+  assert.equal(outcome.code, "PAY_IN_STORE");
+  assert.equal(sent.length, 0);
+
+  // Neither the retry pass nor the dead-checkout sweeper touches it, however old.
+  const report = await retryPendingOrders({ now: Date.now() + 2 * AUTHORISATION_STALE_MS });
+  assert.equal(report.attempted, 0);
+  assert.equal(report.abandonedIncomplete, 0);
+  assert.equal(sent.length, 0);
+  assert.equal((await rowOf(rowId)).state, "pending");
+  assert.equal((await rowOf(rowId)).lastErrorCode, "PAY_IN_STORE");
+  assert.equal((await orderOf(orderId)).status, "pending", "a reservation is not cancelled");
+
+  const shop = (await toShop()).filter((email) => email.kind === "integration_alert");
+  assert.equal(shop.length, 1, "the shop is told once to write it up at the till");
+  assert.match(shop[0].bodyText, /NOT been sent to Kaissa/);
+  assert.match(shop[0].bodyText, /416-555-0134/);
+});
+
+test("P-018: under pay in store, a checkout's row without a payment is a reservation, never swept", async () => {
+  process.env.PAYMENT_PROVIDER = "in_store";
+  process.env.PAYMENT_MODE = "pay_in_store";
+  try {
+    const { rowId, orderId } = await seed({ withPayment: false });
+    const report = await retryPendingOrders({ now: Date.now() + 2 * AUTHORISATION_STALE_MS });
+    assert.equal(report.abandonedIncomplete, 0);
+    assert.equal(report.held, 1, "flagged for the shop instead");
+    assert.equal((await rowOf(rowId)).state, "pending");
+    assert.equal((await orderOf(orderId)).status, "pending");
+    assert.equal(sent.length, 0);
+  } finally {
+    process.env.PAYMENT_PROVIDER = "simulated";
+    delete process.env.PAYMENT_MODE;
+  }
+});
+
+test("P-018: a payment that can no longer be captured is given up on, not sent", async () => {
+  const { rowId, orderId, paymentId } = await deferredOrder();
+  await paymentProvider().void(paymentId, "released elsewhere");
+  replies = [created()];
+
+  const report = await retryPendingOrders({ now: Date.now() });
+
+  assert.equal(report.failed, 1);
+  assert.equal(sent.length, 0);
+  assert.equal((await rowOf(rowId)).state, "abandoned");
+  assert.equal((await rowOf(rowId)).lastErrorCode, "PAYMENT_UNUSABLE");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await outboxOf("customer_order_not_placed")).length, 1, "they were told it was received");
+});
+
+test("P-097: success in an unknown API major version is a hard stop that keeps the hold and the order", async () => {
+  const { rowId, orderId, paymentId } = await deferredOrder();
+  replies = [
+    jsonResponse(
+      201,
+      envelope({ api_version: "2.0.0", channel: "web", idempotent_replay: false, order: orderPayload(), exceptions: [] }),
+    ),
+  ];
+
+  const report = await retryPendingOrders({ now: Date.now() });
+
+  assert.equal(report.unconfirmed, 1);
+  assert.equal(sent.length, 1, "sent once, and not again");
+  const row = await rowOf(rowId);
+  assert.equal(row.state, "failed", "out of the retry queue");
+  assert.equal(row.lastErrorCode, "API_MAJOR_MISMATCH");
+  assert.equal((await paymentOf(paymentId)).state, "authorised", "Kaissa may hold the order: nothing is voided");
+  assert.equal((await orderOf(orderId)).status, "pending", "and nothing is cancelled");
+  assert.equal((await toCustomer()).length, 0, "the customer is not told it failed");
+  const alerts = (await toShop()).filter((email) => email.kind === "integration_alert");
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].bodyText, /2\.0\.0/);
+  assert.match(alerts[0].bodyText, /PROBABLY created the order/);
+
+  // A later pass leaves it alone, and so does the settled-outcome path.
+  replies = [created()];
+  await retryPendingOrders({ now: Date.now() + 60 * 60_000 });
+  assert.equal(sent.length, 1);
+  assert.equal((await submitKaissaOrder(rowId, { attempts: 1 })).kind, "unconfirmed");
 });
 
 test("200 with idempotent_replay is treated as confirmed", async () => {
@@ -285,8 +443,8 @@ test("200 with idempotent_replay is treated as confirmed", async () => {
   assert.equal(outcome.kind, "confirmed");
   assert.equal(outcome.replay, true);
   assert.equal(outcome.status, "accepted");
-  assert.equal(rowOf(rowId).idempotentReplay, true);
-  assert.equal(paymentOf(paymentId).state, "captured");
+  assert.equal((await rowOf(rowId)).idempotentReplay, true);
+  assert.equal((await paymentOf(paymentId)).state, "captured");
 });
 
 test("a row that is already sent is reported, not sent again", async () => {
@@ -298,7 +456,7 @@ test("a row that is already sent is reported, not sent again", async () => {
   const again = await submitKaissaOrder(rowId, { attempts: 2 });
   assert.equal(again.kind, "confirmed");
   assert.equal(sent.length, 1, "no second POST for an order Kaissa already holds");
-  assert.equal(rowOf(rowId).attempts, 1);
+  assert.equal((await rowOf(rowId)).attempts, 1);
 });
 
 test("an error-severity exception emails the shop once and the order still stands", async () => {
@@ -330,16 +488,16 @@ test("an error-severity exception emails the shop once and the order still stand
 
   assert.equal(outcome.kind, "confirmed");
   assert.equal(outcome.errorExceptions, 1);
-  assert.equal(paymentOf(paymentId).state, "captured", "an exception is not a refusal");
+  assert.equal((await paymentOf(paymentId)).state, "captured", "an exception is not a refusal");
 
-  const emails = outboxOf("order_exception");
+  const emails = await outboxOf("order_exception");
   assert.equal(emails.length, 1);
   assert.equal(emails[0].toAddress, "shop@example.test");
   assert.match(emails[0].bodyText, /oversell \(error\)/);
   assert.match(emails[0].bodyText, /416-555-0134/, "the phone number Kaissa does not store is in the email");
   assert.match(emails[0].bodyText, /Tire recycling fee charged in store/);
 
-  assert.equal(JSON.parse(rowOf(rowId).exceptions).length, 2);
+  assert.equal(JSON.parse((await rowOf(rowId)).exceptions).length, 2);
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -369,17 +527,17 @@ test("422 voids the authorisation, never captures, and returns the unfulfillable
     { sku: "GONE-1", reason: "unknown_sku" },
   ]);
 
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.state, "refused");
   assert.equal(row.lastHttpStatus, 422);
   assert.equal(row.lastErrorCode, "VAL_ORDER_UNFULFILLABLE");
   assert.equal(row.nextAttemptAt, null);
 
-  const payment = paymentOf(paymentId);
+  const payment = await paymentOf(paymentId);
   assert.equal(payment.state, "voided", "hard rule 11: never capture for an order Kaissa refused");
   assert.equal(payment.capturedAt, null);
 
-  const emails = outboxOf("order_refused");
+  const emails = await outboxOf("order_refused");
   assert.equal(emails.length, 1);
   assert.match(emails[0].bodyText, /insufficient_stock, requested 4, available 2/);
 });
@@ -392,11 +550,11 @@ test("409 voids and reports online ordering as paused", async () => {
 
   assert.equal(outcome.kind, "paused");
   assert.equal(outcome.userMessage, "Online ordering is paused.");
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.state, "refused");
   assert.equal(row.lastHttpStatus, 409);
-  assert.equal(paymentOf(paymentId).state, "voided");
-  assert.equal(outboxOf("order_refused").length, 1);
+  assert.equal((await paymentOf(paymentId)).state, "voided");
+  assert.equal((await outboxOf("order_refused")).length, 1);
 });
 
 for (const [status, code] of [
@@ -413,13 +571,13 @@ for (const [status, code] of [
 
     assert.equal(outcome.kind, "failed");
     assert.equal(outcome.code, code);
-    const row = rowOf(rowId);
+    const row = await rowOf(rowId);
     assert.equal(row.state, "failed");
     assert.equal(row.lastHttpStatus, status);
     assert.equal(row.nextAttemptAt, null);
-    assert.equal(paymentOf(paymentId).state, "voided");
+    assert.equal((await paymentOf(paymentId)).state, "voided");
 
-    const alerts = outboxOf("integration_alert");
+    const alerts = await outboxOf("integration_alert");
     assert.equal(alerts.length, 1);
     assert.match(alerts[0].bodyText, new RegExp(code));
     assert.equal(sent.length, 1, "a non-retryable 4xx is never retried");
@@ -433,10 +591,10 @@ test("a saved body that cannot be read fails the order instead of retrying forev
 
   assert.equal(outcome.kind, "failed");
   assert.equal(outcome.code, "SAVED_BODY_UNREADABLE");
-  assert.equal(rowOf(rowId).state, "failed");
-  assert.equal(paymentOf(paymentId).state, "voided");
+  assert.equal((await rowOf(rowId)).state, "failed");
+  assert.equal((await paymentOf(paymentId)).state, "voided");
   assert.equal(sent.length, 0, "nothing was sent");
-  assert.equal(outboxOf("integration_alert").length, 1);
+  assert.equal((await outboxOf("integration_alert")).length, 1);
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -454,7 +612,7 @@ test("429 keeps the authorisation and honours Retry-After", async () => {
   assert.equal(outcome.kind, "deferred");
   assert.equal(outcome.code, "RATE_001");
 
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.state, "pending", "the retry job still owns it");
   assert.equal(row.attempts, 1);
   assert.ok(row.firstAttemptAt >= before && row.firstAttemptAt <= after);
@@ -462,7 +620,7 @@ test("429 keeps the authorisation and honours Retry-After", async () => {
     row.nextAttemptAt >= before + 900_000 && row.nextAttemptAt <= after + 900_000,
     `Retry-After of 900s should push the next attempt out that far, got ${row.nextAttemptAt - before}ms`,
   );
-  assert.equal(paymentOf(paymentId).state, "authorised", "the hold survives a retryable failure");
+  assert.equal((await paymentOf(paymentId)).state, "authorised", "the hold survives a retryable failure");
 });
 
 test("5xx defers with exponential backoff that grows each attempt", async () => {
@@ -471,15 +629,15 @@ test("5xx defers with exponential backoff that grows each attempt", async () => 
 
   const first = Date.now();
   assert.equal((await submitKaissaOrder(rowId, { attempts: 1 })).kind, "deferred");
-  const afterFirst = rowOf(rowId);
+  const afterFirst = await rowOf(rowId);
   assert.equal(afterFirst.attempts, 1);
   assert.ok(afterFirst.nextAttemptAt - first >= 60_000 && afterFirst.nextAttemptAt - first < 70_000);
 
   // Put it back on the queue and fail again: the wait doubles.
-  db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId)).run();
+  await db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId));
   const second = Date.now();
   assert.equal((await submitKaissaOrder(rowId, { attempts: 1 })).kind, "deferred");
-  const afterSecond = rowOf(rowId);
+  const afterSecond = await rowOf(rowId);
   assert.equal(afterSecond.attempts, 2);
   assert.ok(afterSecond.nextAttemptAt - second >= 120_000 && afterSecond.nextAttemptAt - second < 130_000);
 });
@@ -492,8 +650,8 @@ test("a dead socket defers, the same as a 5xx", async () => {
 
   assert.equal(outcome.kind, "deferred");
   assert.equal(outcome.code, "NETWORK");
-  assert.equal(rowOf(rowId).state, "pending");
-  assert.equal(paymentOf(paymentId).state, "authorised");
+  assert.equal((await rowOf(rowId)).state, "pending");
+  assert.equal((await paymentOf(paymentId)).state, "authorised");
 });
 
 test("every retry sends the identical body and the identical external_order_id", async () => {
@@ -501,9 +659,9 @@ test("every retry sends the identical body and the identical external_order_id",
   replies = [failure(503, "SRV_CONFIG"), DEAD_SOCKET, created()];
 
   await submitKaissaOrder(rowId, { attempts: 1 });
-  db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId)).run();
+  await db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId));
   await submitKaissaOrder(rowId, { attempts: 1 });
-  db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId)).run();
+  await db.update(kaissaOrders).set({ nextAttemptAt: null }).where(eq(kaissaOrders.id, rowId));
   const outcome = await submitKaissaOrder(rowId, { attempts: 1 });
 
   assert.equal(outcome.kind, "confirmed");
@@ -534,7 +692,7 @@ test("the retry job only touches orders that are due", async () => {
   assert.equal(report.attempted, 1);
   assert.equal(report.confirmed, 1);
   assert.equal(sent.length, 1);
-  assert.equal(rowOf(due.rowId).state, "sent");
+  assert.equal((await rowOf(due.rowId)).state, "sent");
 });
 
 test("the retry job counts confirmed, refused and failed separately", async () => {
@@ -572,36 +730,36 @@ test("fifteen minutes unconfirmed emails the shop and the customer, once each", 
   assert.equal(first.attempted, 0, "not due for another attempt, but still late");
   assert.equal(first.escalated, 1);
 
-  const shop = outboxOf("order_delayed");
-  const customer = outboxOf("customer_order_delayed");
+  const shop = await outboxOf("order_delayed");
+  const customer = await outboxOf("customer_order_delayed");
   assert.equal(shop.length, 1);
   assert.equal(customer.length, 1);
-  assert.equal(customer[0].toAddress, "sarah@example.ca");
+  assert.equal(customer[0].toAddress, "sarah@example.test");
   assert.match(customer[0].bodyText, /not been charged/);
-  assert.ok(rowOf(rowId).delayNotifiedAt > 0);
+  assert.ok((await rowOf(rowId)).delayNotifiedAt > 0);
 
   const second = await retryPendingOrders({ now: now + 60_000 });
   assert.equal(second.escalated, 0);
-  assert.equal(outboxOf("order_delayed").length, 1, "the shop hears once");
-  assert.equal(outboxOf("customer_order_delayed").length, 1, "so does the customer");
+  assert.equal((await outboxOf("order_delayed")).length, 1, "the shop hears once");
+  assert.equal((await outboxOf("customer_order_delayed")).length, 1, "so does the customer");
 });
 
 test("an authorisation about to lapse is voided and the order given up on", async () => {
   const now = Date.now();
   const { rowId, paymentId } = await seed({ attempts: 30 });
   // One hour left: inside the margin, so the next attempt could not be paid for.
-  db.update(payments).set({ expiresAt: now + 60 * 60_000 }).where(eq(payments.id, paymentId)).run();
+  await db.update(payments).set({ expiresAt: now + 60 * 60_000 }).where(eq(payments.id, paymentId));
 
   const report = await retryPendingOrders({ now });
 
   assert.equal(report.voidedForExpiry, 1);
   assert.equal(report.attempted, 0);
   assert.equal(sent.length, 0, "nothing is sent once the hold is worth nothing");
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.state, "abandoned");
   assert.equal(row.lastErrorCode, "AUTHORISATION_EXPIRING");
-  assert.equal(paymentOf(paymentId).state, "voided");
-  assert.equal(outboxOf("integration_alert").length, 1);
+  assert.equal((await paymentOf(paymentId)).state, "voided");
+  assert.equal((await outboxOf("integration_alert")).length, 1);
 });
 
 test("a healthy authorisation is not given up on", async () => {
@@ -613,7 +771,7 @@ test("a healthy authorisation is not given up on", async () => {
 
   assert.equal(report.voidedForExpiry, 0);
   assert.equal(report.confirmed, 1);
-  assert.equal(rowOf(rowId).state, "sent");
+  assert.equal((await rowOf(rowId)).state, "sent");
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -638,11 +796,11 @@ async function deferredOrder(overrides = {}) {
 }
 
 /** Puts a settled row back on the retry queue: a stray second worker, or a replayed job. */
-function reopen(rowId, attempts) {
-  db.update(kaissaOrders)
+async function reopen(rowId, attempts) {
+  await db
+    .update(kaissaOrders)
     .set({ state: "pending", nextAttemptAt: null, attempts })
-    .where(eq(kaissaOrders.id, rowId))
-    .run();
+    .where(eq(kaissaOrders.id, rowId));
 }
 
 test("a deferred order later refused cancels the website order and tells the customer once", async () => {
@@ -658,28 +816,29 @@ test("a deferred order later refused cancels the website order and tells the cus
   const report = await retryPendingOrders({ now });
 
   assert.equal(report.refused, 1);
-  assert.equal(rowOf(rowId).state, "refused");
-  assert.equal(paymentOf(paymentId).state, "voided");
+  assert.equal((await rowOf(rowId)).state, "refused");
+  assert.equal((await paymentOf(paymentId)).state, "voided");
 
-  const order = orderOf(orderId);
+  const order = await orderOf(orderId);
   assert.equal(order.status, "cancelled", "the customer must not be left with an order that does not exist");
   assert.ok(order.cancelledAt > 0);
 
-  const customer = toCustomer();
+  const customer = await toCustomer();
   assert.equal(customer.length, 1, "the customer hears once");
-  assert.equal(customer[0].kind, "order_refused");
+  // Its own kind (P-096): the shop's "order_refused" alert is a different letter to a different person.
+  assert.equal(customer[0].kind, "customer_order_not_placed");
   assert.equal(customer[0].orderId, orderId);
   assert.match(customer[0].bodyText, /were not all on the shelf/);
   assert.match(customer[0].bodyText, /hold has been\nreleased/);
   assert.match(customer[0].bodyText, /We do not have enough of one of those tires\./);
   assert.match(customer[0].bodyText, /FH-TEST-1/);
-  assert.equal(toShop().filter((email) => email.kind === "order_refused").length, 1, "the shop still hears too");
+  assert.equal((await toShop()).filter((email) => email.kind === "order_refused").length, 1, "the shop still hears too");
 
   // A second pass over the same order must not write a second email.
-  reopen(rowId, 2);
+  await reopen(rowId, 2);
   replies = [failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } })];
   await retryPendingOrders({ now: now + 60_000 });
-  assert.equal(toCustomer().length, 1, "a retry loop cannot email the customer twice");
+  assert.equal((await toCustomer()).length, 1, "a retry loop cannot email the customer twice");
 });
 
 test("a deferred order later paused cancels the website order and tells the customer", async () => {
@@ -690,18 +849,18 @@ test("a deferred order later paused cancels the website order and tells the cust
   const report = await retryPendingOrders({ now });
 
   assert.equal(report.refused, 1);
-  assert.equal(rowOf(rowId).state, "refused");
-  assert.equal(orderOf(orderId).status, "cancelled");
+  assert.equal((await rowOf(rowId)).state, "refused");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
 
-  const customer = toCustomer();
+  const customer = await toCustomer();
   assert.equal(customer.length, 1);
   assert.match(customer[0].bodyText, /Online ordering was switched off/);
   assert.match(customer[0].bodyText, /Call the shop/);
 
-  reopen(rowId, 2);
+  await reopen(rowId, 2);
   replies = [failure(409, "VAL_CHANNEL_INACTIVE", { userMessage: "Online ordering is paused." })];
   await retryPendingOrders({ now: now + 60_000 });
-  assert.equal(toCustomer().length, 1);
+  assert.equal((await toCustomer()).length, 1);
 });
 
 test("a deferred order that later fails as a bug cancels the website order and tells the customer", async () => {
@@ -712,51 +871,51 @@ test("a deferred order that later fails as a bug cancels the website order and t
   const report = await retryPendingOrders({ now });
 
   assert.equal(report.failed, 1);
-  assert.equal(rowOf(rowId).state, "failed");
-  assert.equal(orderOf(orderId).status, "cancelled");
-  assert.equal(toShop().filter((email) => email.kind === "integration_alert").length, 1);
+  assert.equal((await rowOf(rowId)).state, "failed");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await toShop()).filter((email) => email.kind === "integration_alert").length, 1);
 
-  const customer = toCustomer();
+  const customer = await toCustomer();
   assert.equal(customer.length, 1);
   assert.match(customer[0].bodyText, /Something went wrong between the website and the shop's/);
   assert.doesNotMatch(customer[0].bodyText, /VAL_ORDER_LINES/, "the customer is not shown our error codes");
 
-  reopen(rowId, 2);
+  await reopen(rowId, 2);
   replies = [failure(400, "VAL_ORDER_LINES")];
   await retryPendingOrders({ now: now + 60_000 });
-  assert.equal(toCustomer().length, 1);
+  assert.equal((await toCustomer()).length, 1);
 });
 
 test("giving up on an expiring authorisation cancels the website order and tells the customer", async () => {
   const now = Date.now();
   const { rowId, orderId, paymentId } = await deferredOrder({ attempts: 6, firstAttemptAt: now - 10 * 60_000 });
-  db.update(payments).set({ expiresAt: now + 60 * 60_000 }).where(eq(payments.id, paymentId)).run();
+  await db.update(payments).set({ expiresAt: now + 60 * 60_000 }).where(eq(payments.id, paymentId));
 
   const report = await retryPendingOrders({ now });
 
   assert.equal(report.voidedForExpiry, 1);
-  assert.equal(rowOf(rowId).state, "abandoned");
-  assert.equal(paymentOf(paymentId).state, "voided");
-  assert.equal(orderOf(orderId).status, "cancelled");
-  assert.equal(toShop().filter((email) => email.kind === "integration_alert").length, 1);
+  assert.equal((await rowOf(rowId)).state, "abandoned");
+  assert.equal((await paymentOf(paymentId)).state, "voided");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await toShop()).filter((email) => email.kind === "integration_alert").length, 1);
 
-  const customer = toCustomer();
+  const customer = await toCustomer();
   assert.equal(customer.length, 1);
   assert.match(customer[0].bodyText, /could not confirm your order/);
   assert.match(customer[0].bodyText, /never charged/);
 
   // The same row, still expiring, reached a second time: it is given up on
   // again, and the customer still hears about it once.
-  reopen(rowId, 7);
-  db.update(payments)
+  await reopen(rowId, 7);
+  await db
+    .update(payments)
     .set({ state: "authorised", voidedAt: null, voidReason: null, expiresAt: now + 60 * 60_000 })
-    .where(eq(payments.id, paymentId))
-    .run();
+    .where(eq(payments.id, paymentId));
 
   const second = await retryPendingOrders({ now: now + 60_000 });
 
   assert.equal(second.voidedForExpiry, 1);
-  assert.equal(toCustomer().length, 1);
+  assert.equal((await toCustomer()).length, 1);
   assert.equal(sent.length, 0, "nothing is sent once the hold is worth nothing");
 });
 
@@ -769,27 +928,31 @@ test("a refusal at checkout cancels the order but does not email the customer", 
   const outcome = await submitKaissaOrder(rowId, { attempts: 2 });
 
   assert.equal(outcome.kind, "refused");
-  assert.equal(orderOf(orderId).status, "cancelled");
-  assert.equal(toCustomer().length, 0, "they are looking at the failure on screen");
-  assert.equal(toShop().filter((email) => email.kind === "order_refused").length, 1);
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await toCustomer()).length, 0, "they are looking at the failure on screen");
+  assert.equal((await toShop()).filter((email) => email.kind === "order_refused").length, 1);
 });
 
 test("an order Kaissa already confirmed is never cancelled by a later failure", async () => {
   const { rowId, orderId } = await seed();
   replies = [created()];
   await submitKaissaOrder(rowId, { attempts: 2 });
-  assert.equal(orderOf(orderId).status, "paid");
+  assert.equal((await orderOf(orderId)).status, "paid");
 
   // A stray worker puts the row back and Kaissa answers 422 this time. The
   // money has been taken for an order Kaissa holds: nothing here unwinds that.
-  reopen(rowId, 2);
+  await reopen(rowId, 2);
   replies = [failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } })];
   await submitKaissaOrder(rowId, { attempts: 2 });
 
-  const order = orderOf(orderId);
+  const order = await orderOf(orderId);
   assert.equal(order.status, "paid");
   assert.equal(order.cancelledAt, null);
-  assert.equal(toCustomer().length, 0, "no email telling them an order they have was not placed");
+  assert.equal(
+    (await outboxOf("customer_order_not_placed")).length,
+    0,
+    "no email telling them an order they have was not placed",
+  );
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -802,7 +965,7 @@ async function sentOrder(overrides = {}) {
   await submitKaissaOrder(seeded.rowId, { attempts: 1 });
   // Ten minutes on from the POST that confirmed it: a customer coming back to
   // their order page, past the one-minute gate on status reads.
-  agedStatusCheck(seeded.rowId, 10 * 60_000);
+  await agedStatusCheck(seeded.rowId, 10 * 60_000);
   sent = [];
   replies = [];
   return seeded;
@@ -816,7 +979,7 @@ test("the status job reads back received and accepted orders and records the cha
 
   assert.equal(report.checked, 1);
   assert.equal(report.changed, 1);
-  const row = rowOf(rowId);
+  const row = await rowOf(rowId);
   assert.equal(row.kaissaStatus, "accepted");
   assert.ok(row.statusCheckedAt > 0);
   assert.equal(sent[0].method, "GET");
@@ -831,7 +994,7 @@ test("fulfilled moves the website's own order to fulfilled", async () => {
 
   assert.equal(result.status, "fulfilled");
   assert.equal(result.changed, true);
-  const order = orderOf(orderId);
+  const order = await orderOf(orderId);
   assert.equal(order.status, "fulfilled");
   assert.ok(order.fulfilledAt > 0);
 });
@@ -842,33 +1005,33 @@ test("cancelled flags the order, emails the shop once, and never refunds", async
 
   const first = await refreshOrderStatus(rowId);
   assert.equal(first.changed, true);
-  assert.equal(rowOf(rowId).kaissaStatus, "cancelled");
-  assert.equal(orderOf(orderId).status, "cancelled");
-  assert.equal(paymentOf(paymentId).state, "captured", "the money stays taken until a person decides");
-  assert.equal(outboxOf("order_cancelled").length, 1);
+  assert.equal((await rowOf(rowId)).kaissaStatus, "cancelled");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.equal((await paymentOf(paymentId)).state, "captured", "the money stays taken until a person decides");
+  assert.equal((await outboxOf("order_cancelled")).length, 1);
 
   // A second look at the same status says nothing new.
-  agedStatusCheck(rowId, 10 * 60_000);
+  await agedStatusCheck(rowId, 10 * 60_000);
   replies = [lookup({ status: "cancelled" })];
   const second = await refreshOrderStatus(rowId);
   assert.equal(second.changed, false);
-  assert.equal(outboxOf("order_cancelled").length, 1);
+  assert.equal((await outboxOf("order_cancelled")).length, 1);
 });
 
 test("returned emails the shop and leaves the website's order alone", async () => {
   const { rowId, orderId } = await sentOrder();
   replies = [lookup({ status: "fulfilled" })];
   await refreshOrderStatus(rowId);
-  agedStatusCheck(rowId, 10 * 60_000);
+  await agedStatusCheck(rowId, 10 * 60_000);
   replies = [lookup({ status: "returned" })];
 
   const result = await refreshOrderStatus(rowId);
 
   assert.equal(result.status, "returned");
-  assert.equal(rowOf(rowId).kaissaStatus, "returned");
-  assert.equal(orderOf(orderId).status, "fulfilled", "a return is not a refund, and not the website's call");
-  assert.equal(outboxOf("order_returned").length, 1);
-  assert.equal(outboxOf("order_cancelled").length, 0);
+  assert.equal((await rowOf(rowId)).kaissaStatus, "returned");
+  assert.equal((await orderOf(orderId)).status, "fulfilled", "a return is not a refund, and not the website's call");
+  assert.equal((await outboxOf("order_returned")).length, 1);
+  assert.equal((await outboxOf("order_cancelled")).length, 0);
 });
 
 test("a settled order is not polled again", async () => {
@@ -881,7 +1044,7 @@ test("a settled order is not polled again", async () => {
 
   assert.equal(report.checked, 0);
   assert.equal(sent.length, 0);
-  assert.equal(rowOf(rowId).kaissaStatus, "fulfilled");
+  assert.equal((await rowOf(rowId)).kaissaStatus, "fulfilled");
 });
 
 test("Kaissa being down during a status check changes nothing", async () => {
@@ -891,7 +1054,7 @@ test("Kaissa being down during a status check changes nothing", async () => {
   const result = await refreshOrderStatus(rowId);
 
   assert.equal(result.changed, false);
-  assert.equal(rowOf(rowId).kaissaStatus, "received", "the last known status stands");
+  assert.equal((await rowOf(rowId)).kaissaStatus, "received", "the last known status stands");
 });
 
 test("a pending order is never polled for status", async () => {
@@ -926,7 +1089,7 @@ test("two status reads inside a minute make one request, and the next one after 
   assert.equal(sent.length, 2);
   assert.equal(third.status, "fulfilled");
   assert.equal(third.changed, true);
-  assert.equal(rowOf(rowId).kaissaStatus, "fulfilled");
+  assert.equal((await rowOf(rowId)).kaissaStatus, "fulfilled");
 });
 
 test("the scheduled job keeps its own cadence and is not skipped by the age gate", async () => {
@@ -934,7 +1097,7 @@ test("the scheduled job keeps its own cadence and is not skipped by the age gate
   replies = [created()];
   await submitKaissaOrder(seeded.rowId, { attempts: 1 });
   // The POST that confirmed it stamped status_checked_at a moment ago.
-  assert.ok(Date.now() - rowOf(seeded.rowId).statusCheckedAt < 60_000);
+  assert.ok(Date.now() - (await rowOf(seeded.rowId)).statusCheckedAt < 60_000);
   sent = [];
   replies = [lookup({ status: "accepted" })];
 
@@ -943,5 +1106,295 @@ test("the scheduled job keeps its own cadence and is not skipped by the age gate
   assert.equal(report.checked, 1);
   assert.equal(report.changed, 1);
   assert.equal(sent.length, 1, "the 10-15 minute pass reads Kaissa whatever the last read was");
-  assert.equal(rowOf(seeded.rowId).kaissaStatus, "accepted");
+  assert.equal((await rowOf(seeded.rowId)).kaissaStatus, "accepted");
+});
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Inside the function's time limit (P-024)
+   ──────────────────────────────────────────────────────────────────────────*/
+
+test("the retry pass gives up on lapsing holds and escalates BEFORE resending, and stops at its deadline", async () => {
+  const now = Date.now();
+  await seed({ reference: "FH-A", externalOrderId: "web-FH-A" });
+  await seed({ reference: "FH-B", externalOrderId: "web-FH-B" });
+  const stuck = await seed({
+    reference: "FH-LATE",
+    externalOrderId: "web-FH-LATE",
+    firstAttemptAt: now - DELAY_ESCALATION_MS - 60_000,
+    attempts: 3,
+  });
+  const lapsing = await seed({ reference: "FH-LAPSE", externalOrderId: "web-FH-LAPSE", attempts: 5 });
+  await db.update(payments).set({ expiresAt: now + 60 * 60_000 }).where(eq(payments.id, lapsing.paymentId));
+  replies = [created()];
+
+  // A deadline already passed: the run is out of time before its first resend.
+  const report = await retryPendingOrders({ now, deadline: Date.now() - 1 });
+
+  assert.equal(report.voidedForExpiry, 1, "the lapsing hold is released first");
+  assert.equal(report.escalated, 1, "the 15-minute notice is never starved by resends");
+  assert.ok((await rowOf(stuck.rowId)).delayNotifiedAt > 0);
+  assert.equal(report.attempted, 0);
+  assert.equal(report.stoppedEarly, true);
+  assert.equal(sent.length, 0);
+});
+
+test("three deferrals in a row stop the pass: a down Kaissa is not asked once per order", async () => {
+  for (const n of [1, 2, 3, 4, 5]) await seed({ reference: `FH-D${n}`, externalOrderId: `web-FH-D${n}` });
+  replies = [failure(503, "SRV_001")];
+
+  const report = await retryPendingOrders({ now: Date.now() });
+
+  assert.equal(report.attempted, 3);
+  assert.equal(report.stillPending, 3);
+  assert.equal(report.stoppedEarly, true);
+  assert.equal(sent.length, 3, "one attempt per row inside the job, and no more rows after the third");
+});
+
+test("status reads take never-checked orders first (Postgres sorts NULL last unless told)", async () => {
+  await sentOrder({ reference: "FH-OLD", externalOrderId: "web-FH-OLD" });
+  const never = await sentOrder({ reference: "FH-NEW", externalOrderId: "web-FH-NEW" });
+  await db.update(kaissaOrders).set({ statusCheckedAt: null }).where(eq(kaissaOrders.id, never.rowId));
+  replies = [lookup({ status: "accepted" })];
+
+  await refreshOrderStatuses();
+
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].url, /\/orders\/web-FH-NEW$/, "the order never checked goes first");
+  assert.match(sent[1].url, /\/orders\/web-FH-OLD$/);
+});
+
+test("the status pass stops after two unanswered reads, and at its deadline", async () => {
+  for (const n of [1, 2, 3, 4]) await sentOrder({ reference: `FH-S${n}`, externalOrderId: `web-FH-S${n}` });
+  replies = [DEAD_SOCKET];
+
+  const down = await refreshOrderStatuses({ attempts: 1 });
+  assert.equal(down.checked, 2);
+  assert.equal(down.unreachable, 2);
+  assert.equal(down.stoppedEarly, true);
+  assert.equal(sent.length, 2);
+
+  sent = [];
+  const late = await refreshOrderStatuses({ deadline: Date.now() - 1 });
+  assert.equal(late.checked, 0);
+  assert.equal(late.stoppedEarly, true);
+  assert.equal(sent.length, 0);
+});
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Single send (P-018, review round): one POST per order in flight, ever
+   ──────────────────────────────────────────────────────────────────────────*/
+
+/** A reply that arrives after `ms`, like a Kaissa still ingesting the order. */
+function slow(ms, reply) {
+  return () => new Promise((resolve) => setTimeout(() => resolve(reply.clone()), ms));
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("single send: the retry job never POSTs an order whose checkout POST is in flight", async () => {
+  // Past the fresh-row grace, so only the in-flight lease can stop the job.
+  const { rowId, orderId, paymentId } = await seed();
+  // Checkout's POST: accepted, slowly. Anything after it would be a second
+  // POST of the same order, and is answered the way Kaissa's pre-flight
+  // would answer it while the first is ingesting.
+  replies = [slow(400, created()), failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } })];
+
+  const checkout = submitKaissaOrder(rowId, { attempts: 2 });
+  await pause(50);
+  const job = await retryPendingOrders({ now: Date.now() });
+  const outcome = await checkout;
+
+  assert.equal(sent.length, 1, "exactly one POST of the order");
+  assert.equal(outcome.kind, "confirmed");
+  assert.equal(job.attempted, 0, "a row under a live lease is not due");
+  assert.equal(job.refused, 0);
+  const row = await rowOf(rowId);
+  assert.equal(row.state, "sent");
+  assert.equal(row.lastErrorCode, null, "the in-flight mark is cleared by the outcome");
+  assert.equal((await paymentOf(paymentId)).state, "captured");
+  assert.equal((await orderOf(orderId)).status, "paid");
+  assert.equal((await toShop()).filter((email) => email.kind === "order_refused").length, 0);
+});
+
+test("single send: a second caller that loses the claim is deferred IN_FLIGHT without a request", async () => {
+  const { rowId, paymentId } = await seed();
+  replies = [slow(300, created()), created()];
+
+  const first = submitKaissaOrder(rowId, { attempts: 1, origin: "job" });
+  await pause(50);
+  const second = await submitKaissaOrder(rowId, { attempts: 2 });
+  assert.deepEqual(second, { kind: "deferred", code: "IN_FLIGHT" });
+  assert.equal((await rowOf(rowId)).lastErrorCode, "IN_FLIGHT");
+
+  assert.equal((await first).kind, "confirmed");
+  assert.equal(sent.length, 1);
+  assert.equal((await rowOf(rowId)).attempts, 1, "the loser did not count an attempt");
+  assert.equal((await paymentOf(paymentId)).state, "captured");
+});
+
+test("single send: when the job wins the race and Kaissa refuses, the customer checkout told 'received' is emailed", async () => {
+  const { rowId, orderId, paymentId } = await seed();
+  replies = [slow(300, failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } }))];
+
+  const job = retryPendingOrders({ now: Date.now() });
+  await pause(50);
+  // Checkout arrives while the job's POST is in flight: deferred, which checkout
+  // shows as "received, being confirmed".
+  const checkout = await submitKaissaOrder(rowId, { attempts: 2 });
+  assert.equal(checkout.kind, "deferred");
+  const report = await job;
+
+  assert.equal(sent.length, 1);
+  assert.equal(report.refused, 1);
+  assert.equal((await rowOf(rowId)).state, "refused");
+  assert.equal((await paymentOf(paymentId)).state, "voided");
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  const customer = await toCustomer();
+  assert.equal(customer.length, 1, "the customer is owed the ending");
+  assert.equal(customer[0].kind, "customer_order_not_placed");
+});
+
+test("single send: a row checkout has just written is left to checkout by the retry job", async () => {
+  const { rowId } = await seed({ rowAgeMs: 0 });
+  replies = [created()];
+
+  const report = await retryPendingOrders({ now: Date.now() });
+  assert.equal(report.attempted, 0);
+  assert.equal(sent.length, 0);
+
+  // Past the grace it is the job's: checkout died after recording the payment.
+  const later = await retryPendingOrders({ now: Date.now() + 2 * 60_000 });
+  assert.equal(later.attempted, 1);
+  assert.equal(later.confirmed, 1);
+  assert.equal((await rowOf(rowId)).state, "sent");
+});
+
+test("single send: an expiring hold is not voided under a POST in flight; the next pass finds it settled", async () => {
+  const { rowId, orderId, paymentId } = await seed();
+  await db.update(payments).set({ expiresAt: Date.now() + 60 * 60_000 }).where(eq(payments.id, paymentId));
+  replies = [slow(300, created())];
+
+  const checkout = submitKaissaOrder(rowId, { attempts: 2 });
+  await pause(50);
+  const job = await retryPendingOrders({ now: Date.now() });
+  assert.equal(job.voidedForExpiry, 0, "the hold under a live POST is left alone");
+  assert.equal((await outboxOf("integration_alert")).length, 0);
+
+  assert.equal((await checkout).kind, "confirmed");
+  assert.equal((await rowOf(rowId)).state, "sent");
+  assert.equal((await paymentOf(paymentId)).state, "captured");
+  assert.equal((await orderOf(orderId)).status, "paid");
+
+  const next = await retryPendingOrders({ now: Date.now() });
+  assert.equal(next.voidedForExpiry, 0, "a sent order is never given up on");
+});
+
+test("single send: a lease left by a killed worker lapses, and the row is sent again", async () => {
+  const { rowId } = await seed({ attempts: 1 });
+  const now = Date.now();
+  // Killed mid-POST: the mark stands until its lease ends.
+  await db
+    .update(kaissaOrders)
+    .set({ lastErrorCode: "IN_FLIGHT", nextAttemptAt: now + 30_000 })
+    .where(eq(kaissaOrders.id, rowId));
+  replies = [created()];
+
+  assert.deepEqual(await submitKaissaOrder(rowId, { attempts: 1 }), { kind: "deferred", code: "IN_FLIGHT" });
+  assert.equal((await retryPendingOrders({ now })).attempted, 0);
+  assert.equal(sent.length, 0);
+
+  await db.update(kaissaOrders).set({ nextAttemptAt: Date.now() - 1 }).where(eq(kaissaOrders.id, rowId));
+  const report = await retryPendingOrders({ now: Date.now() });
+  assert.equal(report.confirmed, 1);
+  assert.equal(sent.length, 1);
+  assert.equal((await rowOf(rowId)).state, "sent");
+});
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Promotion uses given back with the cancel (P-036)
+   ──────────────────────────────────────────────────────────────────────────*/
+
+const { coupons, promotionRedemptions, promotions } = await import("@/db");
+const { seedPromotion } = await import("../../../test/index.mjs");
+
+/**
+ * A limited code that this order used, and that one OTHER order used too: the
+ * counters stand at 2, so giving back this order's use must leave exactly 1 —
+ * a double give-back would show as 0, and `greatest(…, 0)` could not hide it.
+ */
+async function codeUsedBy(orderId) {
+  const promo = await seedPromotion({ coupon: "TENOFF", usageCount: 2, usageLimit: 5 });
+  await db.update(coupons).set({ usageCount: 2 }).where(eq(coupons.id, promo.couponId));
+  const [other] = await db
+    .insert(orders)
+    .values({ reference: "FH-OTHER-1", email: "o@example.test", name: "Other", status: "fulfilled", fulfilment: "pickup", subtotalCents: 1, taxCents: 0, totalCents: 1, placedAt: Date.now() })
+    .returning({ id: orders.id });
+  const now = Date.now();
+  for (const id of [orderId, other.id]) {
+    await db.insert(promotionRedemptions).values({ promotionId: promo.promotionId, couponId: promo.couponId, orderId: id, code: "TENOFF", amountCents: 1000, redeemedAt: now });
+  }
+  const counts = async () => ({
+    promotion: (await tableRow(promotions, promo.promotionId)).usageCount,
+    coupon: (await tableRow(coupons, promo.couponId)).usageCount,
+    redemptions: (await rowsOf(promotionRedemptions)).filter((row) => row.orderId === orderId).length,
+  });
+  return { counts };
+}
+
+test("P-036: an order Kaissa refuses gives back its promotion use in the same step as the cancel", async () => {
+  const { rowId, orderId } = await deferredOrder();
+  const { counts } = await codeUsedBy(orderId);
+  replies = [failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } })];
+
+  await retryPendingOrders({ now: Date.now() });
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.deepEqual(await counts(), { promotion: 1, coupon: 1, redemptions: 0 });
+
+  // A replayed pass over the settled row gives nothing back twice.
+  await reopen(rowId, 2);
+  replies = [failure(422, "VAL_ORDER_UNFULFILLABLE", { details: { lines: [] } })];
+  await retryPendingOrders({ now: Date.now() + 60_000 });
+  assert.deepEqual(await counts(), { promotion: 1, coupon: 1, redemptions: 0 });
+});
+
+test("P-036: an order given up on (hold about to lapse) gives back its promotion use", async () => {
+  const { orderId, paymentId } = await deferredOrder();
+  const { counts } = await codeUsedBy(orderId);
+  await db.update(payments).set({ expiresAt: Date.now() + 60_000 }).where(eq(payments.id, paymentId));
+  replies = [created()];
+
+  const report = await retryPendingOrders({ now: Date.now() });
+  assert.equal(report.voidedForExpiry, 1);
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.deepEqual(await counts(), { promotion: 1, coupon: 1, redemptions: 0 });
+});
+
+test("P-036: a cancellation in Kaissa gives back the promotion use but never the money", async () => {
+  const { rowId, orderId, paymentId } = await sentOrder();
+  const { counts } = await codeUsedBy(orderId);
+  replies = [lookup({ status: "cancelled" })];
+
+  await refreshOrderStatus(rowId);
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.deepEqual(await counts(), { promotion: 1, coupon: 1, redemptions: 0 });
+  assert.equal((await paymentOf(paymentId)).state, "captured", "refunds are the owner's decision, from the admin");
+});
+
+test("P-036: two readers of the same Kaissa cancellation at once give the use back once", async () => {
+  const { rowId, orderId } = await sentOrder();
+  const { counts } = await codeUsedBy(orderId);
+  replies = [lookup({ status: "cancelled" })];
+
+  await Promise.all([refreshOrderStatus(rowId, undefined, { minAgeMs: 0 }), refreshOrderStatus(rowId, undefined, { minAgeMs: 0 })]);
+  assert.equal((await orderOf(orderId)).status, "cancelled");
+  assert.deepEqual(await counts(), { promotion: 1, coupon: 1, redemptions: 0 });
+  assert.equal((await outboxOf("order_cancelled")).length, 1);
+});
+
+test("a fulfilled order keeps its promotion use", async () => {
+  const { rowId, orderId } = await sentOrder();
+  const { counts } = await codeUsedBy(orderId);
+  replies = [lookup({ status: "fulfilled" })];
+  await refreshOrderStatus(rowId);
+  assert.equal((await orderOf(orderId)).status, "fulfilled");
+  assert.deepEqual(await counts(), { promotion: 2, coupon: 2, redemptions: 1 });
 });

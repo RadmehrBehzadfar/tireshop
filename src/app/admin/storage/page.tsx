@@ -7,6 +7,7 @@ import { StatusPill, StorageStatusPill } from "@/components/admin/StatusPill";
 import {
   EmptyRow,
   MoneyTD,
+  Pagination,
   RowLink,
   TBody,
   TD,
@@ -18,18 +19,20 @@ import {
   Tick,
   TickHead,
 } from "@/components/admin/Table";
-import { readEnum, readParam } from "@/components/admin/urls";
-import { markStorageReminderSent, updateStorageStatus } from "@/lib/admin/actions";
-import { listStorage } from "@/lib/admin/queries";
+import { readEnum, readPage, readParam } from "@/components/admin/urls";
+import { Button } from "@/components/ui";
+import { logStorageReminderCall, sendStorageReminder, updateStorageStatus } from "@/lib/admin/storage-actions";
+import { reminderOpensAt } from "@/lib/admin/order-reads";
+import { RENEWAL_WINDOW_DAYS, STORAGE_PER_PAGE, listStorage } from "@/lib/admin/queries";
 import {
+  formatStoredCents,
   STORAGE_STATUS_LABELS,
-  STORAGE_TRANSITIONS,
   STORAGE_TRANSITION_VERBS,
+  STORAGE_TRANSITIONS,
 } from "@/lib/admin/status";
 import { addDays, formatDay, formatDayGap, startOfDay } from "@/lib/admin/time";
-import { STORAGE_STATUSES, type StorageStatus } from "@/db";
+import { STORAGE_STATUSES, type StorageStatus } from "@/db/enums";
 import { requireRole } from "@/lib/auth/session";
-import { formatCents } from "@/lib/money";
 
 /**
  * The rack.
@@ -58,12 +61,6 @@ const SEASON_LABELS: Record<string, string> = {
   summer: "Summer set",
 };
 
-/**
- * The renewal window. Kept in step with the 75 days `listStorage` uses for
- * `expiringSoon`, so the tile and the row markers can never disagree.
- */
-const RENEWAL_WINDOW_DAYS = 75;
-
 const BLOCK_TONES: SeriesTone[] = ["chrome", "steel", "edge"];
 
 export default async function StoragePage({
@@ -79,29 +76,35 @@ export default async function StoragePage({
   const params = await searchParams;
 
   const filters = {
-    status: readEnum<StorageStatus | "all">(
+    // Live contracts by default: the sets on the rack or on their way. Finished
+    // ones are a filter away, and paged, rather than loaded every visit.
+    status: readEnum<StorageStatus | "live" | "all">(
       params,
       "status",
-      [...STORAGE_STATUSES, "all"],
-      "all",
+      ["live", ...STORAGE_STATUSES, "all"],
+      "live",
     ),
     season: readEnum<SeasonFilter>(params, "season", SEASONS, "all"),
     query: readParam(params, "q"),
+    page: readPage(params),
   };
 
   const data = await listStorage(filters);
   const { now, rows } = data;
 
+  // Renewal figures come from the query, across every live contract; this set
+  // only marks the rows on this page that fall inside the window.
   const renewalCutoff = addDays(startOfDay(now), RENEWAL_WINDOW_DAYS);
-  const live = rows.filter(
-    (row) => row.status === "active" || row.status === "ready_for_swap",
+  const dueIds = new Set(
+    rows
+      .filter(
+        (row) =>
+          (row.status === "active" || row.status === "ready_for_swap") &&
+          row.endsAt < renewalCutoff,
+      )
+      .map((row) => row.id),
   );
-  const due = live.filter((row) => row.endsAt < renewalCutoff);
-  const dueIds = new Set(due.map((row) => row.id));
-
-  const dueValueCents = due.reduce((total, row) => total + row.priceCents, 0);
-  const dueAutoRenew = due.filter((row) => row.autoRenew).length;
-  const toChase = due.filter((row) => row.reminderSentAt == null).length;
+  const { dueValueCents, dueAutoRenew, toChase } = data.renewal;
 
   const countOf = (status: StorageStatus) =>
     data.counts.find((row) => row.status === status)?.count ?? 0;
@@ -113,7 +116,15 @@ export default async function StoragePage({
     tone: BLOCK_TONES[index % BLOCK_TONES.length],
   }));
 
+  const liveCount = countOf("awaiting_dropoff") + inRack;
+  const linkParams = {
+    status: filters.status === "live" ? undefined : filters.status,
+    season: filters.season === "all" ? undefined : filters.season,
+    q: filters.query,
+  };
+
   const statusOptions = [
+    { value: "live", label: `Live — on or due on the rack (${liveCount})` },
     {
       value: "all",
       label: `Any state (${data.counts.reduce((total, row) => total + row.count, 0)})`,
@@ -129,7 +140,8 @@ export default async function StoragePage({
       <PageHeader
         eyebrow="Storage"
         title="The rack"
-        description="Every set we are holding, soonest-ending first. A contract inside the renewal window is a renewal waiting to be booked — chase it here, then move it on when the tires actually go back on the car."
+        description="Every set we are holding, soonest-ending first. A contract inside the renewal window is a renewal waiting to be booked — remind the customer here, then open the contract to swap and renew it when the sets change over."
+        actions={<Button href="/admin/storage/new">Take in a set</Button>}
       />
 
       <StatGrid columns={4} className="mb-s-4">
@@ -142,13 +154,13 @@ export default async function StoragePage({
         />
         <StatTile
           label="Season fees on the books"
-          value={formatCents(data.seasonValueCents)}
+          value={formatStoredCents(data.seasonValueCents)}
           hint={`${formatBps(data.autoRenewShareBps, 0)} of live contracts renew themselves`}
         />
         <StatTile
           label={`Due inside ${RENEWAL_WINDOW_DAYS} days`}
-          value={String(data.expiringSoon)}
-          hint={`${formatCents(dueValueCents)} up for renewal · ${dueAutoRenew} auto-renew`}
+          value={String(data.renewal.due)}
+          hint={`${formatStoredCents(dueValueCents)} up for renewal · ${dueAutoRenew} auto-renew`}
           accent
         />
         <StatTile
@@ -156,8 +168,8 @@ export default async function StoragePage({
           value={String(toChase)}
           hint={
             toChase === 0
-              ? "Every renewal due has had its reminder logged."
-              : "Due, with no swap reminder logged against it yet."
+              ? "Every renewal due has been reminded."
+              : "Due, with no reminder emailed or call logged yet."
           }
         />
       </StatGrid>
@@ -221,9 +233,9 @@ export default async function StoragePage({
               width: "w-[260px]",
             },
           ]}
-          resultLabel={`${rows.length} ${rows.length === 1 ? "contract" : "contracts"} · ${
-            due.length
-          } inside the renewal window`}
+          resultLabel={`${data.total} ${data.total === 1 ? "contract" : "contracts"} · ${
+            data.renewal.due
+          } live inside the renewal window`}
         />
 
         <TableFrame>
@@ -259,7 +271,9 @@ export default async function StoragePage({
                       <Tick />
                       <TD mono>{contract.bay}</TD>
                       <TD mono muted>
-                        <span className="block text-chrome">{contract.reference}</span>
+                        <RowLink href={`/admin/storage/${contract.id}`} mono>
+                          {contract.reference}
+                        </RowLink>
                         <span className="mt-s-1 block font-body text-small">
                           {SEASON_LABELS[contract.season] ?? contract.season}
                         </span>
@@ -303,11 +317,11 @@ export default async function StoragePage({
                         </span>
                         <span className="mt-s-1 block font-mono text-[11px] text-steel">
                           {contract.reminderSentAt == null
-                            ? "no reminder logged"
+                            ? "not reminded yet"
                             : `reminded ${formatDay(contract.reminderSentAt)}`}
                         </span>
                       </TD>
-                      <MoneyTD>{formatCents(contract.priceCents)}</MoneyTD>
+                      <MoneyTD>{formatStoredCents(contract.priceCents)}</MoneyTD>
                       <TD>
                         <StorageStatusPill status={contract.status} />
                       </TD>
@@ -324,13 +338,26 @@ export default async function StoragePage({
                             emptyMessage={`${STORAGE_STATUS_LABELS[status]} — nothing left to do.`}
                           />
                           {isDue && contract.reminderSentAt == null && (
-                            <SingleAction
-                              action={markStorageReminderSent}
-                              idName="contractId"
-                              id={contract.id}
-                              label="Log swap reminder"
-                              doneLabel="Reminder logged"
-                            />
+                            <div className="flex flex-wrap gap-s-2">
+                              {/* The email goes in the daily job's window; earlier, only a call can be logged. */}
+                              {now >= reminderOpensAt(contract.endsAt) && (
+                                <SingleAction
+                                  action={sendStorageReminder}
+                                  idName="contractId"
+                                  id={contract.id}
+                                  label="Email reminder"
+                                  doneLabel="Reminder queued"
+                                />
+                              )}
+                              <SingleAction
+                                action={logStorageReminderCall}
+                                idName="contractId"
+                                id={contract.id}
+                                label="Log a call"
+                                doneLabel="Call logged"
+                                variant="ghost"
+                              />
+                            </div>
                           )}
                         </div>
                       </TD>
@@ -341,14 +368,24 @@ export default async function StoragePage({
             </TBody>
           </Table>
         </TableFrame>
+
+        <Pagination
+          path={PATH}
+          params={linkParams}
+          page={data.page}
+          pageCount={data.pageCount}
+          total={data.total}
+          unit={data.total === 1 ? "contract" : "contracts"}
+        />
       </Section>
 
       <Footnote>
         Season fees are the price on the contract, charged once per season and shown here
-        excluding HST. Rack totals and the auto-renew share cover every live contract on file;
-        the renewal figures cover the {rows.length}{" "}
-        {rows.length === 1 ? "contract" : "contracts"} matching the filters above. Moving a
-        contract on or logging a reminder is written to the audit log against your account.
+        excluding HST. Rack totals, the auto-renew share and the renewal figures cover every
+        live contract on file, whatever the filters above show. {STORAGE_PER_PAGE} contracts to a
+        page. “Email reminder” queues the swap email (only to customers who asked for it); “Log a
+        call” records a reminder made another way. Every move and reminder is written to the audit
+        log against your account.
       </Footnote>
     </>
   );

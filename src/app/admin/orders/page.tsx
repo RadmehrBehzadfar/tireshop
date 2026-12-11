@@ -20,11 +20,16 @@ import {
 } from "@/components/admin/Table";
 import { readEnum, readPage, readParam } from "@/components/admin/urls";
 import { ORDERS_PER_PAGE, listOrders } from "@/lib/admin/queries";
-import { FULFILMENT_LABELS, ORDER_STATUS_LABELS } from "@/lib/admin/status";
+import {
+  formatStoredCents,
+  FULFILMENT_LABELS,
+  ORDER_STATUS_LABELS,
+  PAYMENT_STATUS_LABELS,
+} from "@/lib/admin/status";
 import { formatDay, formatDayGap, requestNow } from "@/lib/admin/time";
 import type { OrderSort } from "@/lib/admin/types";
-import { ORDER_STATUSES, type OrderStatus } from "@/db";
-import { formatCents } from "@/lib/money";
+import { ORDER_STATUSES, type OrderStatus, type PaymentStatus } from "@/db/enums";
+import { requireRole } from "@/lib/auth/session";
 
 const PATH = "/admin/orders";
 const SORTS: OrderSort[] = ["recent", "oldest", "highest", "lowest"];
@@ -34,6 +39,9 @@ export default async function OrdersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // listOrders checks the role again; the page does not rely on it, or on the layout.
+  await requireRole("owner", "staff");
+
   const params = await searchParams;
 
   const filters = {
@@ -80,10 +88,10 @@ export default async function OrdersPage({
 
       <StatGrid columns={3} className="mb-s-4">
         <StatTile label="Orders matching" value={String(result.total)} />
-        <StatTile label="Value matching" value={formatCents(result.matchedRevenueCents)} />
+        <StatTile label="Value matching" value={formatStoredCents(result.matchedRevenueCents)} />
         <StatTile
           label="Discount inside that"
-          value={formatCents(result.matchedDiscountCents)}
+          value={formatStoredCents(result.matchedDiscountCents)}
           hint="Sum of every discount that landed on these orders."
         />
       </StatGrid>
@@ -105,7 +113,7 @@ export default async function OrdersPage({
             kind: "text",
             name: "q",
             label: "Reference, name, email",
-            placeholder: "FT-2026-1273",
+            placeholder: "BB-7K2M9Q",
             width: "w-[240px]",
           },
           { kind: "date", name: "from", label: "Placed from", width: "w-[170px]" },
@@ -178,15 +186,19 @@ export default async function OrdersPage({
                   </TD>
                   <TD>
                     <OrderStatusPill status={order.status} />
+                    <span className="mt-s-1 block font-mono text-[11px] text-steel">
+                      {PAYMENT_STATUS_LABELS[order.paymentStatus as PaymentStatus] ??
+                        order.paymentStatus}
+                    </span>
                   </TD>
                   <TD muted>{FULFILMENT_LABELS[order.fulfilment] ?? order.fulfilment}</TD>
                   <TD align="right" mono muted>
                     {order.tireQty === 0 ? "—" : order.tireQty}
                   </TD>
                   <MoneyTD muted={order.discountCents === 0}>
-                    {order.discountCents === 0 ? "—" : `−${formatCents(order.discountCents)}`}
+                    {order.discountCents === 0 ? "—" : `−${formatStoredCents(order.discountCents)}`}
                   </MoneyTD>
-                  <MoneyTD>{formatCents(order.totalCents)}</MoneyTD>
+                  <MoneyTD>{formatStoredCents(order.totalCents)}</MoneyTD>
                 </TR>
               ))
             )}
@@ -204,8 +216,8 @@ export default async function OrdersPage({
       />
 
       <p className="mt-s-3 text-small text-steel">
-        {ORDERS_PER_PAGE} to a page. Cancelled and refunded orders are listed here but excluded
-        from every revenue figure in the console.
+        {ORDERS_PER_PAGE} to a page. Every order is listed here; the console&rsquo;s revenue figures
+        count only orders that have been paid, less refunds.
       </p>
     </>
   );

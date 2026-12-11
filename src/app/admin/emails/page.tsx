@@ -1,14 +1,28 @@
 /**
- * /admin/emails — the shop's outbox.
+ * /admin/emails — the shop's email log.
  *
- * Nothing on this site sends email. When the Kaissa integration needs to tell
- * the shop something — an order Kaissa refused, an order stuck on its way
- * there, a cancellation staff made at the till, an appointment time a customer
- * asked for — it writes a row here, and somebody reads it. That is a decision,
- * not a gap: a demo that silently mails a real address is worse than one that
- * does not, and the shop can see exactly what *would* have been sent.
+ * Every email the site sends is recorded here: order confirmations and delay
+ * notices to customers, and the operational alerts to the shop — an order
+ * Kaissa refused, one stuck on its way there, a cancellation staff made at the
+ * till, an appointment time a customer asked for. The provider delivers them;
+ * this page is where the shop sees what went, what is waiting and what failed.
  *
  * Owner and staff, because an appointment request is counter work.
+ *
+ * Sign-in and account emails (password resets, verification links, invites)
+ * are logged but never shown with a body: the body is not stored, and the
+ * query does not even select it for an old row that has one. Staff see those
+ * rows as "[withheld]" throughout — which account asked for a reset is the
+ * owner's business. See `listOutbox` in lib/admin/queries.
+ *
+ * The one exception is the hosted demo, whose outbox keeps auth bodies on
+ * purpose (the data is fake, and /demo/inbox is how a visitor follows a link):
+ * there the OWNER sees them here too, under a notice saying why. Outside a
+ * demo the query never selects an auth body at all.
+ *
+ * Viewing the log is recorded (P-089) by listOutbox itself: the rows name
+ * customers and quote their orders, so who on staff read it is part of the
+ * breach record.
  *
  * Every body is plain text written by our own code, and it is rendered as text
  * — inside a normal element, never `dangerouslySetInnerHTML` — because some of
@@ -16,7 +30,6 @@
  * shop staff.
  */
 
-import { sql, type SQL } from "drizzle-orm";
 import Link from "next/link";
 
 import { FilterBar } from "@/components/admin/FilterBar";
@@ -24,23 +37,20 @@ import { PageHeader, Section } from "@/components/admin/Shell";
 import { StatGrid, StatTile } from "@/components/admin/Stat";
 import { EmptyState, Pagination } from "@/components/admin/Table";
 import { readEnum, readPage, readParam } from "@/components/admin/urls";
-import { Rule } from "@/components/ui";
-import { db, isDatabaseReady, schema } from "@/db";
-import { adminActor } from "@/lib/admin/access";
+import { Card, Rule } from "@/components/ui";
+import { EMAIL_KINDS, type EmailKind } from "@/db/enums";
+import { listOutbox } from "@/lib/admin/queries";
 import { formatDayTime, requestNow } from "@/lib/admin/time";
+import { requireRole } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Outbox · Fahrenheit Tire",
+  title: "Outbox · BandB",
 };
 
 const PATH = "/admin/emails";
-const PER_PAGE = 20;
-
-const KINDS = schema.EMAIL_KINDS;
-type EmailKind = (typeof KINDS)[number];
 
 /** Who the mail is really for, said plainly. The database's `kind` is a slug. */
 const KIND_LABELS: Record<EmailKind, string> = {
@@ -53,6 +63,16 @@ const KIND_LABELS: Record<EmailKind, string> = {
   appointment_request: "Appointment request",
   customer_cancel_request: "Customer asked to cancel",
   integration_alert: "Integration alert",
+  order_confirmation: "Order confirmation",
+  customer_order_not_placed: "Order not placed · customer",
+  storage_reminder: "Storage swap reminder",
+  password_reset: "Password reset link",
+  password_changed: "Password changed",
+  verify_email: "Email verification",
+  staff_invite: "Staff invitation",
+  email_change: "Email change link",
+  email_changed_notice: "Email changed notice",
+  account_closed: "Account closed",
 };
 
 /** Torch only for the ones that mean somebody has to do something today. */
@@ -63,26 +83,13 @@ const KIND_URGENT: ReadonlySet<string> = new Set<EmailKind>([
   "customer_cancel_request",
 ]);
 
-type OutboxRow = {
-  id: number;
-  kind: string;
-  toAddress: string;
-  subject: string;
-  bodyText: string;
-  orderId: number | null;
-  orderReference: string | null;
-  relatedRef: string | null;
-  status: string;
-  createdAt: number;
-  sentAt: number | null;
-  lastError: string | null;
+const STATUS_LABELS: Record<string, string> = {
+  queued: "waiting to send",
+  sending: "sending",
+  sent: "sent",
+  failed: "failed · will retry",
+  dead: "gave up",
 };
-
-type KindCount = { kind: string; count: number };
-
-function every(parts: SQL[]): SQL {
-  return parts.length === 0 ? sql`1 = 1` : sql.join(parts, sql` and `);
-}
 
 export default async function EmailsPage({
   searchParams,
@@ -90,84 +97,23 @@ export default async function EmailsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   // Owner or staff. The layout checks too, but a layout does not re-run on
-  // every navigation, so the page checks for itself.
-  await adminActor();
+  // every navigation, so the page checks for itself — and listOutbox again.
+  await requireRole("owner", "staff");
 
   const params = await searchParams;
-  const kind = readEnum<EmailKind | "all">(params, "kind", [...KINDS, "all"], "all");
+  const kind = readEnum<EmailKind | "all">(params, "kind", [...EMAIL_KINDS, "all"], "all");
   const query = readParam(params, "q").trim();
-  const requestedPage = readPage(params);
   const now = requestNow();
 
-  if (!isDatabaseReady()) {
-    return (
-      <>
-        <PageHeader eyebrow="Admin · outbox" title="Shop email" />
-        <EmptyState title="No database">
-          Run <code className="text-chrome">npm run db:reset</code> and reload.
-        </EmptyState>
-      </>
-    );
-  }
-
-  // A database file that predates the Kaissa tables renders an empty outbox
-  // rather than a stack trace.
-  let rows: OutboxRow[] = [];
-  let counts: KindCount[] = [];
-  let total = 0;
-  let queued = 0;
-  let page = 1;
-  let tableMissing = false;
-
-  try {
-    const conditions: SQL[] = [];
-    if (kind !== "all") conditions.push(sql`e.kind = ${kind}`);
-    if (query !== "") {
-      const like = `%${query}%`;
-      conditions.push(
-        sql`(e.to_address like ${like} or e.subject like ${like} or e.related_ref like ${like} or e.body_text like ${like})`,
-      );
-    }
-    const where = every(conditions);
-
-    total =
-      db.get<{ count: number }>(sql`select count(*) as count from email_outbox e where ${where}`)
-        ?.count ?? 0;
-
-    const pageCount = Math.max(1, Math.ceil(total / PER_PAGE));
-    page = Math.min(Math.max(1, requestedPage), pageCount);
-
-    rows = db.all<OutboxRow>(sql`
-      select e.id as id, e.kind as kind, e.to_address as toAddress, e.subject as subject,
-             e.body_text as bodyText, e.order_id as orderId, o.reference as orderReference,
-             e.related_ref as relatedRef, e.status as status, e.created_at as createdAt,
-             e.sent_at as sentAt, e.last_error as lastError
-      from email_outbox e
-      left join orders o on o.id = e.order_id
-      where ${where}
-      order by e.created_at desc, e.id desc
-      limit ${PER_PAGE} offset ${(page - 1) * PER_PAGE}
-    `);
-
-    counts = db.all<KindCount>(sql`
-      select kind as kind, count(*) as count from email_outbox group by kind
-    `);
-
-    queued =
-      db.get<{ count: number }>(sql`
-        select count(*) as count from email_outbox where status = 'queued'
-      `)?.count ?? 0;
-  } catch {
-    tableMissing = true;
-  }
+  const result = await listOutbox({ kind, query, page: readPage(params) });
+  const { rows, counts, total, page, pageCount, backlog } = result;
 
   const allTotal = counts.reduce((sum, row) => sum + row.count, 0);
-  const pageCount = Math.max(1, Math.ceil(total / PER_PAGE));
   const linkParams = { kind: kind === "all" ? undefined : kind, q: query };
 
   const kindOptions = [
     { value: "all", label: `Every kind (${allTotal})` },
-    ...KINDS.map((value) => ({
+    ...EMAIL_KINDS.map((value) => ({
       value,
       label: `${KIND_LABELS[value]} (${counts.find((row) => row.kind === value)?.count ?? 0})`,
     })),
@@ -178,16 +124,47 @@ export default async function EmailsPage({
       <PageHeader
         eyebrow="Admin · outbox"
         title="Shop email"
-        description="Nothing is sent. Every notification the site would email — order problems, delays, cancellations Kaissa made, appointment requests — is written here and read by a human."
+        description="Every email the site sends — order confirmations and delays to customers, and the alerts to the shop about order problems, Kaissa cancellations and appointment requests. Sign-in and account emails are listed without their contents."
       />
 
+      {result.demoAuthBodies && (
+        <Card className="mb-s-4">
+          <p className="font-mono text-mono-label uppercase text-steel">Demo</p>
+          <p className="mt-s-2 text-small text-steel">
+            Sign-in and account emails are shown in full here because this is the demo, which keeps them so
+            their links can be followed. A live shop never stores those bodies, and this page never shows them.
+          </p>
+        </Card>
+      )}
+
+      {backlog.setupRejectedAt != null && (
+        <Card className="mb-s-4 border-torch">
+          <p className="font-mono text-mono-label uppercase text-torch">Email is held</p>
+          <p className="mt-s-2 text-body text-chrome">
+            The email provider refused the shop&rsquo;s sender setup, last at{" "}
+            <span className="font-mono">{formatDayTime(backlog.setupRejectedAt)}</span>. Nothing
+            waiting has been lost: it is held and will go once the setup is fixed.
+          </p>
+          <p className="mt-s-2 text-small text-steel">
+            Check that the sending address or domain is verified with the provider, that the
+            account is out of its sandbox and in the right region, that the API key or server
+            token set on the server is current, and that the provider has not paused the
+            account.
+          </p>
+        </Card>
+      )}
+
       <StatGrid columns={3} className="mb-s-4">
-        <StatTile label="In the outbox" value={String(allTotal)} />
+        <StatTile label="In the log" value={String(allTotal)} />
         <StatTile
-          label="Waiting to be read"
-          value={String(queued)}
-          accent={queued > 0}
-          hint="Every row stays queued: there is no mail transport wired up."
+          label="Waiting to go out"
+          value={String(backlog.waiting)}
+          accent={backlog.waiting > 0}
+          hint={
+            backlog.oldestWaitingSince == null
+              ? "Nothing queued or retrying."
+              : `Oldest since ${formatDayTime(backlog.oldestWaitingSince)}`
+          }
         />
         <StatTile label="Matching this filter" value={String(total)} />
       </StatGrid>
@@ -207,15 +184,10 @@ export default async function EmailsPage({
         ]}
       />
 
-      {tableMissing ? (
-        <EmptyState title="No outbox table">
-          This database predates the Kaissa tables. Run{" "}
-          <code className="text-chrome">npm run db:migrate</code> and reload.
-        </EmptyState>
-      ) : rows.length === 0 ? (
+      {rows.length === 0 ? (
         <EmptyState title="Nothing here">
           {allTotal === 0
-            ? "No notification has been written yet. That is the normal state of a shop with nothing going wrong."
+            ? "No email has been written yet."
             : "No message matches that filter."}
         </EmptyState>
       ) : (
@@ -258,30 +230,44 @@ export default async function EmailsPage({
                   <Rule className="my-s-4" />
 
                   {/* Plain text, rendered as text. React escapes it; nothing here
-                      ever reaches the DOM as markup. */}
-                  <p className="whitespace-pre-wrap break-words text-small leading-[22px] text-chrome">
+                      ever reaches the DOM as markup. An auth row carries a fixed
+                      notice instead of its body — see listOutbox. */}
+                  <p
+                    className={cn(
+                      "whitespace-pre-wrap break-words text-small leading-[22px]",
+                      row.auth ? "text-steel" : "text-chrome",
+                    )}
+                  >
                     {row.bodyText}
                   </p>
 
-                  {(row.orderId != null || row.relatedRef != null || row.lastError != null) && (
-                    <footer className="mt-s-4 flex flex-wrap items-center gap-s-4 border-t border-edge pt-s-3">
-                      {row.orderId != null && (
-                        <Link
-                          href={`/admin/orders/${row.orderId}`}
-                          className="font-mono text-[12px] text-chrome underline-offset-4 transition-colors hover:text-torch hover:underline"
-                        >
-                          {row.orderReference ?? `Order #${row.orderId}`}
-                        </Link>
-                      )}
-                      {row.relatedRef != null && (
-                        <span className="font-mono text-[11px] text-steel">{row.relatedRef}</span>
-                      )}
-                      <span className="font-mono text-[11px] text-steel">{row.status}</span>
-                      {row.lastError != null && (
+                  <footer className="mt-s-4 flex flex-wrap items-center gap-s-4 border-t border-edge pt-s-3">
+                    {row.orderId != null && (
+                      <Link
+                        href={`/admin/orders/${row.orderId}`}
+                        className="font-mono text-[12px] text-chrome underline-offset-4 transition-colors hover:text-torch hover:underline"
+                      >
+                        {row.orderReference ?? `Order #${row.orderId}`}
+                      </Link>
+                    )}
+                    {row.relatedRef != null && (
+                      <span className="font-mono text-[11px] text-steel">{row.relatedRef}</span>
+                    )}
+                    <span className="font-mono text-[11px] text-steel">
+                      {STATUS_LABELS[row.status] ?? row.status}
+                      {row.sentAt != null && ` · ${formatDayTime(row.sentAt)}`}
+                      {row.attempts > 1 && ` · ${row.attempts} attempts`}
+                    </span>
+                    {row.heldForSetup ? (
+                      <span className="text-small text-torch">
+                        Held: the provider refused the sender setup.
+                      </span>
+                    ) : (
+                      row.lastError != null && (
                         <span className="text-small text-torch">{row.lastError}</span>
-                      )}
-                    </footer>
-                  )}
+                      )
+                    )}
+                  </footer>
                 </article>
               </li>
             ))}

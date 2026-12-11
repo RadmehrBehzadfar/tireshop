@@ -67,7 +67,7 @@ promotion rules are stored as integer **basis points** (`percent_bps`, 1000 =
 ### Catalogue
 
 - **`brands`** — `slug` is the natural key and matches `brands.json`'s `id`.
-  `house` marks Fahrenheit's own programme.
+  `house` marks the shop's own programme.
 - **`products`** — **tires and services in one table**, discriminated by
   `kind` (`tire` | `service`). Cart lines, order lines and inventory movements
   therefore have one uniform shape regardless of what is being sold.
@@ -372,8 +372,8 @@ Password `demo1234` for every account.
 
 | Email | Role |
 |---|---|
-| `owner@fahrenheittire.ca` | owner |
-| `staff@fahrenheittire.ca` | staff |
+| `owner@bandbtire.ca` | owner |
+| `staff@bandbtire.ca` | staff |
 | `amara.osei@example.ca` | customer |
 
 ---

@@ -9,6 +9,7 @@ import {
   storageStatusLabel,
 } from "@/components/auth/StatusChip";
 import { requestOrderCancellation } from "@/app/(shop)/actions";
+import { workNotStarted } from "@/app/(shop)/checkout/reservations";
 import { Button, Card, Chip, Rule, SpecBadge } from "@/components/ui";
 import {
   addresses,
@@ -25,8 +26,12 @@ import { requireUser } from "@/lib/auth/session";
 import { isKaissaEnabled } from "@/lib/kaissa/config";
 import { refreshOrderStatus } from "@/lib/kaissa/order-sync";
 import { kaissaStatusLabel } from "@/lib/kaissa/status";
+import { log } from "@/lib/platform/log";
 import { ECO_FEE_CENTS_PER_TIRE, HST_RATE, formatCents } from "@/lib/money";
 import { and, asc, eq } from "drizzle-orm";
+
+/** Mirrors CUSTOMER_CANCELLABLE in src/app/(shop)/actions.ts, which cannot export it ("use server"). */
+const SELF_CANCELLABLE = ["pending", "scheduled"] as const;
 
 export const metadata: Metadata = {
   title: "Order",
@@ -83,7 +88,8 @@ async function readKaissaOrder(orderId: number) {
         return fresh ?? row;
       }
     } catch (error) {
-      console.error("could not refresh the Kaissa status for order", orderId, error);
+      // Ids only: a database error's message carries its bound parameters.
+      log.error("account.kaissa_refresh_failed", error, { orderId });
     }
   }
   return row;
@@ -206,7 +212,21 @@ export default async function OrderDetailPage({
         .limit(1)
     : [];
 
+  /* An unpaid reservation the website still owns (no Kaissa record, or a held
+     pay-in-store one that was never sent) the customer can cancel outright:
+     requestOrderCancellation frees the bay and restocks the tires in one go.
+     The same rule as the action's, so the button never promises what the
+     server will refuse. */
+  const websiteOwned = kaissaRow == null || (kaissaRow.state === "pending" && kaissaRow.paymentId == null);
+  const selfCancellable =
+    websiteOwned &&
+    (SELF_CANCELLABLE as readonly string[]).includes(order.status) &&
+    order.paymentStatus === "unpaid" &&
+    // Nothing started: every booking still ahead and not checked in, no set on a rack.
+    workNotStarted(appointmentRows, storageRows);
+
   const cancellable =
+    !websiteOwned &&
     kaissaRow != null &&
     kaissaRow.kaissaStatus !== "cancelled" &&
     kaissaRow.kaissaStatus !== "returned" &&
@@ -251,6 +271,23 @@ export default async function OrderDetailPage({
           {FULFILMENT_LABEL[order.fulfilment] ?? order.fulfilment}
         </p>
       </header>
+
+      {selfCancellable ? (
+        <Card padding="s-6" className="flex flex-col gap-s-3">
+          <h2 className="text-subhead normal-case text-chrome">Changed your mind?</h2>
+          <p className="max-w-[56ch] text-small text-steel">
+            Nothing has been paid, so you can cancel this reservation yourself. Your bay is released and
+            the tires go back on the shelf straight away. It cannot be undone, but you can always book
+            again.
+          </p>
+          <form action={requestOrderCancellation}>
+            <input type="hidden" name="orderId" value={order.id} />
+            <Button type="submit" variant="secondary" size="sm">
+              Cancel this reservation
+            </Button>
+          </form>
+        </Card>
+      ) : null}
 
       {kaissaRow ? (
         <Card padding="s-6" className="flex flex-col gap-s-3">

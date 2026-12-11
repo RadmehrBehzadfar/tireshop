@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { ViewTransition } from "react";
 
+import { Odometer } from "@/components/motion/Odometer";
 import { Card, Chip, SpecBadge } from "@/components/ui";
 import { formatCents } from "@/lib/money";
 
@@ -68,10 +70,10 @@ export function ProductCard({
       className="group relative flex flex-col transition-colors hover:border-steel"
     >
       <div className="flex items-stretch gap-s-4 border-b border-edge">
-        <TreadGlyph pattern={tire.treadPattern} className="w-[76px] shrink-0 self-stretch" />
+        <TreadGlyph pattern={tire.treadPattern} className="w-s-7 shrink-0 self-stretch" />
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-s-1 py-s-4 pr-s-5">
           <p className="font-mono text-mono-label text-steel uppercase">
-            {tire.brandName ?? "Fahrenheit"}
+            {tire.brandName}
             {tire.brandHouse ? " · House" : ""}
           </p>
           {/* The stretched pseudo-element makes the whole card the hit area
@@ -79,9 +81,13 @@ export function ProductCard({
           <h3 className="text-subhead text-chrome">
             <Link
               href={`/tires/${encodeURIComponent(tire.sku)}`}
-              className="after:absolute after:inset-0 after:content-[''] group-hover:text-torch"
+              className="after:absolute after:inset-0 after:content-[''] group-hover:text-torch motion-safe:transition-colors"
             >
-              {tire.name}
+              {/* The same name on the product page: it travels there rather than
+                  being replaced, so it reads as going deeper into one thing. */}
+              <ViewTransition name={`tire-${tire.sku}`} share="tire-morph" default="none">
+                <span className="inline-block">{tire.name}</span>
+              </ViewTransition>
             </Link>
           </h3>
         </div>
@@ -103,9 +109,10 @@ export function ProductCard({
           {tire.badge ? <PromoBadge badge={tire.badge} className="self-start" /> : null}
 
           <div className="flex flex-wrap items-baseline gap-x-s-3 gap-y-s-1">
-            <span className="font-mono text-[24px] leading-[28px] font-medium tracking-[0.01em] text-chrome">
-              {formatCents(priceCents)}
-            </span>
+            <Odometer
+              value={formatCents(priceCents)}
+              className="font-mono text-[24px] leading-[28px] font-medium tracking-[0.01em] text-chrome"
+            />
             {tire.compareAtCents != null && tire.compareAtCents > priceCents ? (
               <span className="font-mono text-mono-spec text-steel line-through">
                 {formatCents(tire.compareAtCents)}

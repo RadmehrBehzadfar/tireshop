@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import { formatCents } from "@/lib/money";
 
 import { FieldRow, SelectInput, TextInput } from "./Field";
-import { groupProducts } from "./PromotionEditor";
+import { PromotionSkuPicker, type PickerProduct, type ProductSearch } from "./PromotionSkuPicker";
 
 type SimulateAction = (
   state: SimulatorResult,
@@ -33,12 +33,15 @@ type Line = { key: number; sku: string; qty: number };
  */
 export function PromotionSimulator({
   action,
+  search,
   catalogue,
   initialLines = [],
   initialCodes = "",
   title = "Price a basket",
 }: {
   action: SimulateAction;
+  /** The product typeahead's server action (searchCatalogueProducts). */
+  search: ProductSearch;
   catalogue: SimulatorCatalogue;
   initialLines?: { sku: string; qty: number }[];
   initialCodes?: string;
@@ -52,11 +55,18 @@ export function PromotionSimulator({
       qty: line.qty,
     })),
   );
+  const [picked, setPicked] = useState<Record<string, PickerProduct>>({});
 
-  const groups = useMemo(() => groupProducts(catalogue.products), [catalogue.products]);
+  // The short list the page was sent, plus whatever has been found by search since.
+  const known = useMemo(() => {
+    const map = new Map<string, PickerProduct>();
+    for (const product of catalogue.products) map.set(product.sku, product);
+    for (const product of Object.values(picked)) map.set(product.sku, product);
+    return map;
+  }, [catalogue.products, picked]);
   const priceBySku = useMemo(
-    () => new Map(catalogue.products.map((product) => [product.sku, product.priceCents])),
-    [catalogue.products],
+    () => new Map([...known.values()].map((product) => [product.sku, product.priceCents])),
+    [known],
   );
 
   const listTotal = lines.reduce(
@@ -101,25 +111,17 @@ export function PromotionSimulator({
                 >
                   Item
                 </label>
-                <SelectInput
+                <PromotionSkuPicker
                   id={`sim-sku-${line.key}`}
                   name="sku"
+                  search={search}
+                  known={known}
                   value={line.sku}
-                  onChange={(event) => update(line.key, { sku: event.currentTarget.value })}
-                >
-                  <option value="">Choose a SKU…</option>
-                  {groups.map((group) => (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.products.map((product) => (
-                        <option key={product.sku} value={product.sku}>
-                          {product.name}
-                          {product.sizeCode == null ? "" : ` ${product.sizeCode}`} ·{" "}
-                          {formatCents(product.priceCents)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </SelectInput>
+                  onChange={(sku, product) => {
+                    if (product != null) setPicked((current) => ({ ...current, [product.sku]: product }));
+                    update(line.key, { sku });
+                  }}
+                />
               </div>
 
               <div className="w-[76px] shrink-0">

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { and, eq } from "drizzle-orm";
 
+import { restoreStrandedCart } from "@/app/(shop)/actions";
 import { Button, Card } from "@/components/ui";
 import { CartLineRow } from "@/components/shop/CartLineRow";
 import { CouponForm, type CouponView } from "@/components/shop/CouponForm";
@@ -8,18 +10,63 @@ import { FulfilmentPicker } from "@/components/shop/FulfilmentPicker";
 import { KaissaNotice } from "@/components/shop/KaissaNotice";
 import { Container, PageHeader } from "@/components/shop/PageHeader";
 import { PriceSummary } from "@/components/shop/PriceSummary";
-import { needsAppointment, needsStorageSeason, readCart } from "@/components/shop/cart";
+import {
+  cartIdentityFilter,
+  needsAppointment,
+  needsStorageSeason,
+  readCart,
+  readCartToken,
+} from "@/components/shop/cart";
+import { getSession } from "@/components/shop/integrations";
 import { appliedDiscounts } from "@/components/shop/pricing-view";
+import { carts, db, orders } from "@/db";
+import { retentionPolicy } from "@/lib/jobs/retention-policy";
+
+import { checkoutPaysInStore } from "../checkout/policy";
 
 export const metadata: Metadata = {
   title: "Your cart",
   description: "Review your tires, fitting and storage before you book a slot.",
 };
 
+/**
+ * A basket this browser cannot see because a checkout claimed it (P-035):
+ *   placed    the checkout died, but the order it made stands — say so, with
+ *             its reference, and never offer the basket for a second order (G)
+ *   running   that checkout may still be going
+ *   stranded  the claim is older than any checkout can run and nothing was
+ *             ordered: the basket can be handed back
+ */
+type ClaimedBasket = { kind: "placed"; reference: string } | { kind: "running" } | { kind: "stranded" };
+
+async function claimedBasket(): Promise<ClaimedBasket | null> {
+  const token = await readCartToken();
+  if (!token) return null;
+  const session = await getSession();
+  const [row] = await db
+    .select({
+      status: carts.status,
+      claimedAt: carts.checkoutClaimedAt,
+      updatedAt: carts.updatedAt,
+      reference: orders.reference,
+      orderStatus: orders.status,
+    })
+    .from(carts)
+    .leftJoin(orders, eq(orders.id, carts.convertedOrderId))
+    .where(and(eq(carts.token, token), cartIdentityFilter(session?.id ?? null)))
+    .limit(1);
+  if (row?.status !== "checking_out") return null;
+  const stale = Date.now() - (row.claimedAt ?? row.updatedAt) > retentionPolicy().checkoutClaimStaleMs;
+  if (!stale) return { kind: "running" };
+  if (row.reference && row.orderStatus !== "cancelled") return { kind: "placed", reference: row.reference };
+  return { kind: "stranded" };
+}
+
 export default async function CartPage() {
   const cart = await readCart();
 
   if (cart.lines.length === 0 || cart.price == null) {
+    const claimed = await claimedBasket();
     return (
       <Container className="pb-s-9">
         <PageHeader
@@ -27,6 +74,38 @@ export default async function CartPage() {
           title="Your cart is empty"
           lede="Nothing in the basket yet. Start with the size on the sidewall, or tell us the vehicle and we will work it out."
         />
+        {claimed?.kind === "running" ? (
+          <KaissaNotice title="An order is being placed" className="mt-s-6">
+            An order from this basket is going through right now. Watch for the confirmation; if
+            none arrives in the next few minutes, call the shop before ordering again.
+          </KaissaNotice>
+        ) : claimed?.kind === "placed" ? (
+          <KaissaNotice title="Your order went through" className="mt-s-6">
+            <p>
+              The page closed before it could say so, but the shop has your order:{" "}
+              <span className="font-mono text-chrome">{claimed.reference}</span>. Your confirmation
+              email has the details. Quote the reference if you call — please do not order the same
+              things again.
+            </p>
+            <form action={restoreStrandedCart} className="mt-s-3">
+              <Button type="submit" variant="secondary" size="sm">
+                Start a new basket
+              </Button>
+            </form>
+          </KaissaNotice>
+        ) : claimed?.kind === "stranded" ? (
+          <KaissaNotice title="Your last checkout did not finish" tone="attention" className="mt-s-6">
+            <p>
+              Nothing was ordered and nothing was charged. Your basket is still here — bring it back
+              and carry on.
+            </p>
+            <form action={restoreStrandedCart} className="mt-s-3">
+              <Button type="submit" variant="secondary" size="sm">
+                Bring the basket back
+              </Button>
+            </form>
+          </KaissaNotice>
+        ) : null}
         <div className="mt-s-6 flex flex-wrap gap-s-3">
           <Button href="/fitment">Find my size</Button>
           <Button href="/tires" variant="secondary">
@@ -139,7 +218,9 @@ export default async function CartPage() {
                   <Button href="/checkout">Checkout</Button>
                 )}
                 <p className="text-small text-steel">
-                  Demo checkout. No card is collected and no payment is processed.
+                  {checkoutPaysInStore()
+                    ? "Reserve online, pay at the counter. No card is asked for and nothing is charged online."
+                    : "Your card is held when you order and charged once the shop confirms it."}
                 </p>
               </div>
             }
